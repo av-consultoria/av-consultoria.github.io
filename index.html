@@ -222,6 +222,38 @@ tr.clicavel:hover td{background:var(--sink)}
 .hist{display:grid;gap:9px;font-size:12.5px}
 .hist div{display:flex;gap:11px;align-items:baseline;border-bottom:1px solid var(--line-soft);padding-bottom:8px}
 .hist div:last-child{border-bottom:none}
+
+/* ---------- roteiro da entrevista ---------- */
+.apres{font-size:14px;line-height:1.85;color:var(--graphite);white-space:pre-wrap;margin:0}
+.qlist{padding:0}
+.qitem{display:flex;gap:13px;padding:16px 17px;border-bottom:1px solid var(--line-soft)}
+.qitem:last-child{border-bottom:none}
+.qnum{flex:none;width:30px;font:600 11px/1.6 var(--ui);letter-spacing:.06em;color:var(--faint);
+  font-variant-numeric:tabular-nums;padding-top:2px}
+.qbody{flex:1;min-width:0}
+.qtxt{margin:0;font-size:14px;line-height:1.6}
+.qdica{margin:4px 0 0;font-size:11.5px;color:var(--faint);line-height:1.55;font-style:italic}
+.qrow{display:flex;gap:12px;margin-top:10px;align-items:flex-start;flex-wrap:wrap}
+.opts{display:flex;gap:6px;flex-wrap:wrap;flex:none}
+.opt{font:inherit;font-size:12.5px;padding:7px 12px;border:1px solid var(--line);border-radius:999px;
+  background:var(--paper);color:var(--mute);cursor:pointer;white-space:nowrap;transition:all .12s}
+.opt:hover{border-color:var(--graphite);color:var(--ink)}
+.opt.on{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+textarea.qa{font:inherit;font-size:14px;line-height:1.65;padding:9px 11px;border:1px solid var(--line);
+  border-radius:var(--r);background:var(--paper);color:var(--ink);flex:1;min-width:200px;
+  resize:vertical;font-family:var(--ui)}
+textarea.qa:focus{border-color:var(--graphite);outline:none}
+textarea.qa[readonly]{background:var(--sink);color:var(--mute)}
+.promptbox{margin:14px 0 0;padding:14px 15px;background:var(--sink);border:1px solid var(--line);
+  border-radius:var(--r);font:12px/1.65 var(--mono,ui-monospace,SFMono-Regular,Menlo,monospace);
+  color:var(--graphite);white-space:pre-wrap;word-break:break-word;max-height:340px;overflow:auto}
+@media (max-width:620px){
+  .qitem{padding:14px 13px;gap:10px}
+  .qnum{width:24px}
+  .qrow{flex-direction:column}
+  .opts{width:100%}
+  textarea.qa{width:100%}
+}
 .hist time{color:var(--faint);font-size:11.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -238,7 +270,7 @@ tr.clicavel:hover td{background:var(--sink)}
 <script>
 const SUPABASE_URL = 'https://ikemgbfnntkocxqlrsom.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BIK5OTP1uvm9lEEzAniTyg_Hho9Gq3P';
-const VERSAO = 'v2.3 · 06/12/2026';
+const VERSAO = 'v3.0 · 06/12/2026';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -253,6 +285,7 @@ let S = {
   contratos: [],
   vista: null,
   casoId: null,        // ficha aberta
+  entrevistaId: null,  // roteiro aberto
   voltarPara: null,    // aba de origem da ficha
   menu: false,
   dados: {},
@@ -704,6 +737,11 @@ const VISTAS = {
 
     const coord = veTudo();
     const p = prep(k);
+    const entrevistas = await carregarEntrevistas(k.id);
+    const porEnt = await carregarRespostas(entrevistas.map(x => x.id));
+    const { data: relAtual } = await sb.from('relatorios')
+      .select('blocos').eq('caso_id', k.id).order('versao', {ascending:false}).limit(1).maybeSingle();
+    const blocosRel = (relAtual && relAtual.blocos) || {};
     const feitas = {}; (k.caso_etapas||[]).forEach(e => { if (e.concluida_em) feitas[e.etapa] = e.concluida_em; });
 
     const [{ data: emps }, { data: carts }] = await Promise.all([
@@ -824,12 +862,25 @@ const VISTAS = {
           <input type="checkbox" ${marcado?'checked':''} ${travada?'disabled':''} data-acao="etapa" data-caso="${esc(k.id)}" data-etapa="${e[0]}">
           <span style="flex:1"><b>${esc(e[1])}</b><span>${esc(e[3])}${marcado ? ' · concluída em ' + horaBR(feitas[e[0]]) : ''}</span></span></label>`;
       }).join('')}</div>
-      ${!coord ? `<div class="acoes" style="margin-top:14px">
-        ${k.situacao === 'em_apuracao' || k.situacao === 'devolvido'
-          ? `<button class="btn ghost" data-acao="enviar" data-caso="${esc(k.id)}">Enviar à coordenação</button>
-             <span class="note">Use quando o relatório preliminar estiver na pasta do caso.</span>` : ''}
-      </div>` : ''}
     </div>`;
+
+    /* --- entrevistas, relatório e pacote: o trabalho em si --- */
+    const trabalhando = ['em_apuracao','devolvido','em_revisao','aprovado'].includes(k.situacao);
+    if (trabalhando || coord) {
+      html += secaoEntrevistas(k, entrevistas, porEnt, !coord || S.pessoa.papel === 'dev');
+      html += `<div class="sec card">
+        <div class="ctitle">Relatório preliminar</div>
+        <p class="sub" style="margin-top:8px;font-size:13px;color:var(--graphite)">
+          Cinco blocos. O sistema monta o texto com as regras de redação e os fatos do caso, para você gerar na IA autorizada e conferir aqui.</p>
+        <div class="acoes" style="margin-top:14px">
+          <button class="btn" data-acao="abrirRelatorio">Abrir o relatório</button>
+          <span class="note">${BLOCOS_RELATORIO.filter(([ch]) => (blocosRel[ch]||'').trim()).length} de 5 blocos escritos.</span>
+        </div>
+      </div>`;
+    }
+    if (!coord && ['em_apuracao','devolvido'].includes(k.situacao)) {
+      html += secaoPacote(k, entrevistas, porEnt, blocosRel);
+    }
 
     /* --- apagar (só desenvolvimento, para limpar testes) --- */
     if (S.pessoa.papel === 'dev') {
@@ -1131,6 +1182,580 @@ const FORMS = {
   }
 };
 
+/* ===================== roteiro da entrevista ===================== */
+/* Aprovado pela coordenação. A ordem importa: o roteiro vai do geral ao
+   sensível, para o depoente não ser confrontado logo de entrada. */
+const ROTEIRO = [
+  {s:'A', t:'Programa de Conformidade', qs:[
+    {q:'Você conhece o Código de Conduta da companhia?', a:'Sim / Parcialmente / Não'},
+    {q:'Recebeu treinamento na Universidade ou orientações sobre o Código e as políticas internas?', a:'Sim / Não / Não se recorda'},
+    {q:'Conhece a Linha Transparente e sua finalidade?', a:'Sim / Parcialmente / Não', d:'Que tipo de dúvida encaminharia por ela?'},
+    {q:'Conhece o Canal de Denúncias e sabe como utilizá-lo?', a:'Sim / Parcialmente / Não', d:'Quando desconhecer, enviar o site por WhatsApp ao final.'}
+  ]},
+  {s:'B', t:'Clima, equipe e procedimentos', qs:[
+    {q:'Como avalia o clima de trabalho na sua equipe?', a:'Bom / Regular / Ruim', d:'Pode dar um exemplo concreto?'},
+    {q:'Como é o relacionamento entre colegas, equipes e turnos?', a:'Bom / Regular / Ruim', d:'Existem conflitos recorrentes?'},
+    {q:'Percebe tratamento privilegiado ou desigual entre colaboradores?', a:'Sim / Não / Não sabe', d:'O que ocorreu, quando e quem presenciou?'},
+    {q:'Já presenciou descumprimento de políticas ou procedimentos internos?', a:'Sim / Não / Não sabe', d:'Qual conduta? Quais registros ou testemunhas existem?'},
+    {q:'Existem pressões para deixar de seguir procedimentos ou alterar registros?', a:'Sim / Não / Não sabe', d:'Descreva situações concretas.'}
+  ]},
+  {s:'C', t:'Liderança e relações profissionais', qs:[
+    {q:'Quem é seu gestor imediato e como avalia a relação profissional?', a:'Boa / Regular / Ruim', d:'Quais fatos sustentam sua avaliação?'},
+    {q:'As orientações e a distribuição de tarefas são claras?', a:'Sim / Em parte / Não'},
+    {q:'A liderança oferece abertura para diálogo e resolução de problemas?', a:'Sim / Às vezes / Não', d:'Como são tratadas reclamações?'},
+    {q:'Já sofreu ou presenciou gritos, ameaças, isolamento ou exposição constrangedora?', a:'Sim / Não / Não sabe', d:'Quando? Onde? Frequência? Pessoas presentes?'},
+    {q:'Há medo de represálias após a apresentação de queixas?', a:'Sim / Não / Não sabe'}
+  ]},
+  {s:'D', t:'Respeito, assédio e discriminação', qs:[
+    {q:'Já presenciou ou sofreu condutas humilhantes ou intimidadoras?', a:'Sim / Não / Não sabe', d:'Quais comportamentos concretos e com que frequência?'},
+    {q:'Já presenciou ou sofreu abordagem ou comentário de natureza sexual indesejado?', a:'Sim / Não / Prefere não responder', d:'Se pertinente, seguir o protocolo de apuração sensível.'},
+    {q:'Já presenciou ou sofreu tratamento ofensivo relacionado a características pessoais?', a:'Sim / Não / Prefere não responder', d:'O que foi dito ou feito? Houve testemunhas?'},
+    {q:'Houve comunicação a gestor, RH ou canal de denúncias?', a:'Sim / Não / Não se aplica', d:'Houve resposta ou providência? Não pressione.'}
+  ]},
+  {s:'E', t:'Integridade, provas e encaminhamentos', qs:[
+    {q:'Há situações de possível conflito de interesses ou favorecimento indevido?', a:'Sim / Não / Não sabe', d:'Descreva as circunstâncias e o conhecimento direto.'},
+    {q:'Há documentos, mensagens ou registros que possam ajudar a esclarecer os fatos?', a:'Sim / Não / Não sabe', d:'Indique localização e origem; não colete fora de canais autorizados.'},
+    {q:'Quais testemunhas poderiam contribuir com informações adicionais?', a:'', d:'Registrar contato somente se autorizado e necessário.'},
+    {q:'Existe mais alguma informação importante que deseja registrar?', a:'', d:'Permitir resposta espontânea.'}
+  ]}
+];
+
+const APRESENTACAO = `Bom dia. Meu nome é {CONSULTOR} e falo em nome da AV Consultoria em Integridade, contratada por {EMPRESA} para apurar relatos recebidos pelo canal de denúncias.
+
+Sou externo à companhia. Não represento a chefia nem o RH, e não tenho interesse no resultado desta apuração. Não parto da ideia de que alguém errou.
+
+Esta conversa é confidencial. O conteúdo vai para um relatório técnico, com acesso restrito a quem tem autorização. Sua participação é voluntária: você pode não responder a qualquer pergunta e pode encerrar quando quiser.
+
+Preciso do seu consentimento para gravar a conversa. A gravação existe para que o relatório reproduza fielmente o que você disser, e não a minha memória. Você autoriza?`;
+
+const PAPEIS_DEPOENTE = [['denunciante','Denunciante'], ['denunciado','Denunciado'],
+                         ['testemunha','Testemunha'], ['gestor','Gestor'], ['rh','RH'], ['outro','Outro']];
+const rotuloPapel = p => (PAPEIS_DEPOENTE.find(x => x[0] === p) || [,p])[1];
+
+const BLOCOS_RELATORIO = [
+  ['identificacao', 'Identificação',      'Empresa, denúncia, envolvidos',            'Preenchido a partir do cadastro do caso.'],
+  ['planejamento',  'Planejamento',       'Critérios e diligências previstas',        'Quem foi ouvido, o que foi solicitado e por quê.'],
+  ['apuracao',      'Apuração',           'Resumo fiel das entrevistas e documentos', 'O que cada pessoa disse, sem interpretar. Separe o presenciado do ouvido de terceiros.'],
+  ['analise',       'Análise',            'Convergências, divergências e provas',     'Onde os relatos batem, onde se contradizem e o que a evidência sustenta.'],
+  ['conclusiva',    'Minuta conclusiva',  'Fundamentação e sugestões de ação',        'A análise com o porquê, mais planos de ação proporcionais. Sugerir é diferente de decidir.']
+];
+
+const PACOTE_ITENS = [
+  ['rel',  'Relatório preliminar',  'Os cinco blocos preenchidos'],
+  ['aud',  'Áudios',                'Registros originais e íntegros de cada entrevista, na pasta do caso'],
+  ['tra',  'Transcrições',          'Texto conferido contra o áudio'],
+  ['evi',  'Evidências',            'Documentos e registros pertinentes, com origem e data'],
+  ['pen',  'Pendências',            'O que faltou, impedimentos e diligências sugeridas']
+];
+const PACOTE_QUALIDADE = [
+  ['q1', 'Todos os entrevistados estão corretamente identificados?'],
+  ['q2', 'Há áudio e transcrição de cada entrevista?'],
+  ['q3', 'O relatório está completo nos cinco blocos?'],
+  ['q4', 'As fontes e documentos estão vinculados ao caso?'],
+  ['q5', 'A análise está fundamentada em evidência, não em alegação?'],
+  ['q6', 'Pendências e riscos foram comunicados?']
+];
+
+/* ===================== prompt do relatório ===================== */
+/* Fechado de propósito: a IA redige, não avalia. O desfecho é da
+   coordenação e o banco recusa que o investigador o defina — o prompt
+   obedece à mesma regra, senão o investigador recebe uma conclusão
+   pronta e ancora nela. */
+function montarPrompt(k, entrevistas, respostasPorEntrevista){
+  const L = [];
+  const e = k.empresas || {};
+  L.push('Você vai redigir um RELATÓRIO PRELIMINAR DE APURAÇÃO para a AV Consultoria em Integridade.');
+  L.push('Siga as regras abaixo à risca. Elas não são preferências de estilo: são o que mantém os relatórios da equipe comparáveis entre si.');
+  L.push('');
+  L.push('REGRAS INEGOCIÁVEIS');
+  L.push('1. NÃO CONCLUA. Não escreva que o relato é procedente, improcedente, comprovado, infundado ou equivalente. Não sugira o desfecho. O desfecho é decisão exclusiva da coordenação, tomada depois da revisão. Se o material apontar para uma direção, descreva o que o material mostra e pare aí.');
+  L.push('2. USE SOMENTE O MATERIAL ENTREGUE abaixo. Não infira, não complete lacuna, não use conhecimento externo sobre a empresa, o setor ou condutas típicas. O que não estiver no material não existe para este relatório.');
+  L.push('3. LACUNA É LACUNA. Onde faltar informação, escreva uma linha começando por "Não apurado:" dizendo o que falta. Nunca preencha com suposição.');
+  L.push('4. SEM ADJETIVO AVALIATIVO. Proibido: evidente, claro, grave, preocupante, inaceitável, contundente, frágil, má-fé, consistente, robusto. Escreva "o depoente afirmou que", "o documento registra que", "os relatos divergem quanto a".');
+  L.push('5. ATRIBUA TUDO. Toda afirmação do relatório carrega sua fonte: o código da entrevista (E01, E02) ou o documento. Nada aparece sem origem.');
+  L.push('6. CITAÇÃO LITERAL ENTRE ASPAS. O que não estiver entre aspas é resumo seu. Não invente citação.');
+  L.push('7. SEPARE O PRESENCIADO DO OUVIDO. Quando o depoente relatar algo que soube por terceiros, registre assim explicitamente.');
+  L.push('8. NÃO ALTERE A ESTRUTURA. Cinco blocos, nesta ordem, com estes títulos. Não acrescente, não funda, não renomeie, não crie sumário nem introdução.');
+  L.push('9. PORTUGUÊS DO BRASIL, impessoal, frases curtas. Nenhum emoji, nenhuma formatação além dos títulos dos blocos.');
+  L.push('10. NÃO IDENTIFIQUE O DENUNCIANTE por nome em nenhum bloco, salvo onde o material já o identifica explicitamente como parte.');
+  L.push('');
+  L.push('ESTRUTURA OBRIGATÓRIA');
+  L.push('1. IDENTIFICAÇÃO — reproduza os dados do caso abaixo, sem acrescentar nada. Até 120 palavras.');
+  L.push('2. PLANEJAMENTO — quem foi ouvido, o que foi solicitado e por quê, na ordem em que ocorreu. Até 200 palavras.');
+  L.push('3. APURAÇÃO — o que cada pessoa disse, entrevista por entrevista, na ordem dos códigos. Resumo fiel, sem interpretar. É o bloco mais longo. Até 800 palavras.');
+  L.push('4. ANÁLISE — onde os relatos convergem, onde divergem, e o que o material sustenta ou deixa em aberto. Sem concluir. Até 400 palavras.');
+  L.push('5. MINUTA CONCLUSIVA — o que a apuração estabeleceu e o que permanece em aberto, com sugestões de ação proporcionais ao que foi apurado, apresentadas como sugestões. NÃO declare desfecho. Até 300 palavras.');
+  L.push('');
+  L.push('ANTES DE ENTREGAR, confirme para si mesmo, sem escrever a conferência na resposta:');
+  L.push('- Não declarei nem sugeri desfecho.');
+  L.push('- Não afirmei nada que não esteja no material.');
+  L.push('- Não usei adjetivo avaliativo.');
+  L.push('- Toda afirmação tem fonte indicada.');
+  L.push('- Mantive os cinco blocos, na ordem, com os títulos dados.');
+  L.push('');
+  L.push('=========== MATERIAL DO CASO ===========');
+  L.push('');
+  L.push('DADOS DO CASO');
+  L.push('Contrato: ' + (S.contrato ? S.contrato.nome : '—'));
+  L.push('Relato nº: ' + k.numero_relato);
+  L.push('Empresa: ' + (e.nome || '—') + (k.unidade ? ' — ' + k.unidade : ''));
+  L.push('Categoria: ' + (k.categoria || 'não informada'));
+  L.push('Área envolvida: ' + (k.area || 'não informada'));
+  L.push('Canal de origem: ' + (S.contrato ? S.contrato.canal_origem : '—'));
+  L.push('Recebido em: ' + dataBR(k.recebido_em));
+  L.push('Criticidade atribuída na triagem: ' + (k.criticidade || 'não atribuída'));
+  L.push('Investigador responsável: ' + S.pessoa.nome_completo);
+  const p = prep(k);
+  if ((p.observacao || '').trim()) {
+    L.push('');
+    L.push('ORIENTAÇÃO DA COORDENAÇÃO');
+    L.push(p.observacao.trim());
+  }
+
+  L.push('');
+  L.push('ENTREVISTAS');
+  if (!entrevistas.length) L.push('(nenhuma entrevista registrada)');
+  entrevistas.forEach(ent => {
+    L.push(ent.codigo + ' · ' + rotuloPapel(ent.papel_depoente)
+      + (ent.nome_depoente ? ' · ' + ent.nome_depoente : '')
+      + (ent.realizada_em ? ' · realizada em ' + dataBR(ent.realizada_em) : ' · ainda não realizada')
+      + (ent.duracao_min ? ' · ' + ent.duracao_min + ' min' : '')
+      + ' · transcrição ' + (ent.transcricao_conferida ? 'conferida' : 'NÃO conferida'));
+  });
+
+  entrevistas.forEach(ent => {
+    const rs = respostasPorEntrevista[ent.id] || {};
+    const temAlguma = Object.keys(rs).some(k2 => rs[k2].opcao || (rs[k2].relato || '').trim());
+    if (!temAlguma) return;
+    L.push('');
+    L.push('--- ROTEIRO APLICADO NA ' + ent.codigo + ' (' + rotuloPapel(ent.papel_depoente) + ') ---');
+    ROTEIRO.forEach(bloco => {
+      const feitas = bloco.qs.map((q, i) => ({ q, id: bloco.s + (i+1) }))
+        .filter(x => { const r = rs[x.id]; return r && (r.opcao || (r.relato || '').trim()); });
+      if (!feitas.length) return;
+      L.push('');
+      L.push(bloco.s + '. ' + bloco.t.toUpperCase());
+      feitas.forEach(x => {
+        const r = rs[x.id];
+        L.push(x.id + '. ' + x.q.q);
+        if (r.opcao) L.push('    Resposta: ' + r.opcao);
+        if ((r.relato || '').trim()) L.push('    Relato: ' + r.relato.trim().replace(/\s*\n+\s*/g, ' '));
+      });
+    });
+    const livre = rs['LIVRE'];
+    if (livre && (livre.relato || '').trim()) {
+      L.push('');
+      L.push('REGISTRO COMPLEMENTAR DA ' + ent.codigo);
+      L.push(livre.relato.trim());
+    }
+    const trans = rs['TRANSCRICAO'];
+    if (trans && (trans.relato || '').trim()) {
+      L.push('');
+      L.push('TRANSCRIÇÃO DA ' + ent.codigo);
+      L.push(trans.relato.trim());
+    }
+  });
+
+  const pendencias = [];
+  entrevistas.filter(x => !x.realizada_em).forEach(x =>
+    pendencias.push('- ' + x.codigo + ' (' + rotuloPapel(x.papel_depoente) + ') ainda não realizada'));
+  entrevistas.filter(x => x.realizada_em && !x.transcricao_conferida).forEach(x =>
+    pendencias.push('- Transcrição da ' + x.codigo + ' pendente de conferência contra o áudio'));
+  if (contaPrep(p) < 4) pendencias.push('- Preparação da coordenação incompleta no momento da redação');
+  L.push('');
+  L.push('PENDÊNCIAS CONHECIDAS');
+  L.push(pendencias.length ? pendencias.join('\n') : '- Nenhuma registrada');
+  L.push('');
+  L.push('=========== FIM DO MATERIAL ===========');
+  L.push('');
+  L.push('Escreva agora o relatório, começando pelo bloco 1.');
+  return L.join('\n');
+}
+
+/* ===================== entrevistas de um caso ===================== */
+async function carregarEntrevistas(casoId){
+  const { data, error } = await sb.from('entrevistas')
+    .select('*').eq('caso_id', casoId).order('codigo');
+  if (error) throw error;
+  return data || [];
+}
+async function carregarRespostas(ids){
+  if (!ids.length) return {};
+  const { data } = await sb.from('respostas').select('*').in('entrevista_id', ids);
+  const por = {};
+  (data || []).forEach(r => { (por[r.entrevista_id] = por[r.entrevista_id] || {})[r.questao] = r; });
+  return por;
+}
+function proximoCodigo(entrevistas){
+  const n = entrevistas.reduce((m, e) => {
+    const x = parseInt(String(e.codigo).replace(/\D/g, ''), 10);
+    return isNaN(x) ? m : Math.max(m, x);
+  }, 0);
+  return 'E' + String(n + 1).padStart(2, '0');
+}
+function respondidas(rs){
+  return Object.keys(rs || {}).filter(k => k !== 'LIVRE' && k !== 'TRANSCRICAO'
+    && (rs[k].opcao || (rs[k].relato || '').trim())).length;
+}
+const TOTAL_PERGUNTAS = ROTEIRO.reduce((n, b) => n + b.qs.length, 0);
+
+function secaoEntrevistas(k, entrevistas, porEntrevista, podeEditar){
+  const linhas = entrevistas.map(e => {
+    const n = respondidas(porEntrevista[e.id]);
+    return `<tr class="clicavel" data-acao="abrirEntrevista" data-ent="${esc(e.id)}">
+      <td class="rel">${esc(e.codigo)}</td>
+      <td>${esc(rotuloPapel(e.papel_depoente))}${e.nome_depoente ? `<div class="sub">${esc(e.nome_depoente)}</div>` : ''}</td>
+      <td class="tnum">${e.realizada_em ? dataBR(e.realizada_em) : '<span class="sub">a realizar</span>'}</td>
+      <td>${e.consentimento_gravado ? '<span class="pill ok"><i class="dot"></i>Sim</span>' : '<span class="pill flat">Não</span>'}</td>
+      <td>${e.transcricao_conferida ? '<span class="pill ok"><i class="dot"></i>Conferida</span>' : '<span class="pill warn">Pendente</span>'}</td>
+      <td>${progresso(n, TOTAL_PERGUNTAS)}</td>
+    </tr>`;
+  }).join('');
+
+  return `<div class="sec">
+    <div class="sech"><h3>Entrevistas</h3><span class="note">${entrevistas.length} registrada(s) · clique para abrir o roteiro</span></div>
+    ${entrevistas.length ? `<div class="tbl-wrap"><table>
+      <thead><tr><th>Código</th><th>Quem</th><th>Realizada</th><th>Consentimento</th><th>Transcrição</th><th>Roteiro</th></tr></thead>
+      <tbody>${linhas}</tbody></table></div>`
+      : vazio('Nenhuma entrevista ainda', 'Cada pessoa ouvida vira uma entrevista aqui, com o roteiro completo e a transcrição.')}
+    ${podeEditar ? `<form class="card frm" id="f-entrevista" style="margin-top:16px">
+      ${escolha('papel_depoente','Quem será ouvido','', PAPEIS_DEPOENTE)}
+      ${campo('nome_depoente','Nome (opcional)','')}
+      ${campo('agendada_para','Agendada para','', 'date')}
+      <div class="acoes wide"><button class="btn sm" type="submit">Adicionar entrevista</button>
+        <span class="note">Entra como ${esc(proximoCodigo(entrevistas))}, na ordem em que você adicionar.</span></div>
+    </form>` : ''}
+  </div>`;
+}
+
+/* ===================== o roteiro ===================== */
+VISTAS.entrevista = async function(){
+  const { data: e, error } = await sb.from('entrevistas')
+    .select('*, casos(id, numero_relato, unidade, empresas(nome))').eq('id', S.entrevistaId).maybeSingle();
+  if (error) return erroVista(error);
+  if (!e) return `<button class="back" data-acao="voltarCaso">← Voltar ao caso</button>`
+    + `<div class="sec">${vazio('Entrevista não encontrada','Ela pode ter sido removida.')}</div>`;
+
+  const { data: rsArr } = await sb.from('respostas').select('*').eq('entrevista_id', e.id);
+  const rs = {}; (rsArr || []).forEach(r => rs[r.questao] = r);
+  const k = e.casos || {};
+  const podeEditar = !veTudo() || S.pessoa.papel === 'dev';
+
+  const apresentacao = APRESENTACAO
+    .replace('{CONSULTOR}', S.pessoa.nome_completo)
+    .replace('{EMPRESA}', k.empresas ? k.empresas.nome : 'a companhia');
+
+  let html = `<button class="back" data-acao="voltarCaso">← Relato ${esc(k.numero_relato || '')}</button>`
+    + cab('Entrevista ' + e.codigo + ' · ' + rotuloPapel(e.papel_depoente),
+          e.nome_depoente || rotuloPapel(e.papel_depoente),
+          'As respostas salvam sozinhas conforme você preenche. Não há botão de salvar.')
+    + `<div class="marcas">
+        <span class="pill ${e.consentimento_gravado ? 'ok' : 'warn'}"><i class="dot"></i>${e.consentimento_gravado ? 'Consentimento gravado' : 'Consentimento não registrado'}</span>
+        <span class="pill ${e.transcricao_conferida ? 'ok' : 'flat'}">${e.transcricao_conferida ? 'Transcrição conferida' : 'Transcrição não conferida'}</span>
+        <span class="sub" id="salvou"></span>
+      </div>`;
+
+  /* abertura da conversa */
+  html += `<div class="sec">
+    <div class="sech"><h3>Abertura da conversa</h3><span class="note">Leia antes de começar o roteiro</span></div>
+    <div class="card"><p class="apres">${esc(apresentacao)}</p>
+      <div class="acoes" style="margin-top:14px">
+        <button class="btn ghost sm" data-acao="copiarApresentacao">Copiar texto</button>
+        <span class="note">Sem o consentimento registrado na gravação, a entrevista não serve como prova.</span>
+      </div>
+    </div>
+  </div>`;
+
+  /* dados da entrevista */
+  html += `<div class="sec">
+    <div class="sech"><h3>Registro da entrevista</h3><span class="note">Onde ficam o áudio e a transcrição</span></div>
+    <form class="card frm" id="f-dadosent">
+      ${escolha('papel_depoente','Papel', e.papel_depoente, PAPEIS_DEPOENTE)}
+      ${campo('nome_depoente','Nome do depoente', e.nome_depoente)}
+      ${campo('realizada_em','Realizada em', (e.realizada_em||'').slice(0,10), 'date')}
+      ${campo('duracao_min','Duração (min)', e.duracao_min, 'number', 'min="0"')}
+      ${escolha('consentimento_gravado','Consentimento gravado', String(e.consentimento_gravado), [['false','Não'],['true','Sim']])}
+      ${escolha('transcricao_conferida','Transcrição conferida contra o áudio', String(e.transcricao_conferida), [['false','Não'],['true','Sim']])}
+      <label class="field wide"><span>Link do áudio no Drive</span>
+        <input name="audio_url" type="url" value="${esc(e.audio_url||'')}" placeholder="https://…"></label>
+      <label class="field wide"><span>Link da transcrição no Drive</span>
+        <input name="transcricao_url" type="url" value="${esc(e.transcricao_url||'')}" placeholder="https://…"></label>
+      <div class="acoes wide"><button class="btn sm" type="submit">Salvar registro</button></div>
+    </form>
+  </div>`;
+
+  /* roteiro */
+  ROTEIRO.forEach(bloco => {
+    html += `<div class="sec">
+      <div class="sech"><h3>${esc(bloco.s)}. ${esc(bloco.t)}</h3></div>
+      <div class="card qlist">`;
+    bloco.qs.forEach((q, i) => {
+      const id = bloco.s + (i + 1);
+      const r = rs[id] || {};
+      const ops = (q.a || '').split('/').map(s => s.trim()).filter(Boolean);
+      html += `<div class="qitem">
+        <div class="qnum">${esc(id)}</div>
+        <div class="qbody">
+          <p class="qtxt">${esc(q.q)}</p>
+          ${q.d ? `<p class="qdica">${esc(q.d)}</p>` : ''}
+          <div class="qrow">
+            ${ops.length ? `<div class="opts">${ops.map(o =>
+              `<button type="button" class="opt ${r.opcao === o ? 'on' : ''}" data-acao="opcao" data-q="${esc(id)}" data-o="${esc(o)}">${esc(o)}</button>`
+            ).join('')}</div>` : ''}
+            <textarea class="qa" data-q="${esc(id)}" rows="2"
+              placeholder="${ops.length ? 'Resposta do depoente, nas palavras dele' : 'Resposta aberta'}"
+              ${podeEditar ? '' : 'readonly'}>${esc(r.relato || '')}</textarea>
+          </div>
+        </div>
+      </div>`;
+    });
+    html += `</div></div>`;
+  });
+
+  /* complementos */
+  html += `<div class="sec">
+    <div class="sech"><h3>Registro complementar</h3><span class="note">O que não coube em nenhuma pergunta</span></div>
+    <div class="card"><textarea class="qa" data-q="LIVRE" rows="4"
+      placeholder="Observações do investigador, contexto, comportamento durante a conversa.">${esc((rs['LIVRE']||{}).relato || '')}</textarea></div>
+  </div>
+  <div class="sec">
+    <div class="sech"><h3>Transcrição</h3><span class="note">Cole aqui o texto conferido</span></div>
+    <div class="card"><textarea class="qa" data-q="TRANSCRICAO" rows="8"
+      placeholder="Cole a transcrição completa da ligação, já conferida contra o áudio. Ela entra no texto que o sistema monta para a IA redigir o relatório.">${esc((rs['TRANSCRICAO']||{}).relato || '')}</textarea></div>
+  </div>
+  <div class="sec card">
+    <div class="acoes"><button class="btn ghost" data-acao="voltarCaso">Voltar ao caso</button>
+      <span class="note">${respondidas(rs)} de ${TOTAL_PERGUNTAS} perguntas respondidas.</span></div>
+  </div>`;
+  return html;
+};
+
+/* ===================== relatório ===================== */
+VISTAS.relatorio = async function(){
+  const { data: k, error } = await sb.from('casos')
+    .select('*, empresas(nome), caso_preparacao(*)').eq('id', S.casoId).maybeSingle();
+  if (error) return erroVista(error);
+  if (!k) return `<button class="back" data-acao="voltarCaso">← Voltar</button>`
+    + `<div class="sec">${vazio('Caso não encontrado','')}</div>`;
+
+  const entrevistas = await carregarEntrevistas(k.id);
+  const porEnt = await carregarRespostas(entrevistas.map(e => e.id));
+  const { data: rel } = await sb.from('relatorios')
+    .select('*').eq('caso_id', k.id).order('versao', {ascending:false}).limit(1).maybeSingle();
+  const blocos = (rel && rel.blocos) || {};
+  const prompt = montarPrompt(k, entrevistas, porEnt);
+
+  const semMaterial = entrevistas.every(e => !respondidas(porEnt[e.id]));
+
+  return `<button class="back" data-acao="voltarCaso">← Relato ${esc(k.numero_relato)}</button>`
+  + cab('Relato ' + k.numero_relato + ' · ' + (k.empresas ? k.empresas.nome : ''), 'Relatório preliminar',
+        'Cinco blocos, nesta ordem. O relatório não começa pela conclusão.')
+  + `<div class="sec">
+      <div class="sech"><h3>Texto para a IA</h3><span class="note">Monta sozinho a partir do caso e das entrevistas</span></div>
+      <div class="card">
+        <p class="sub" style="font-size:13px;color:var(--graphite);line-height:1.75">
+          O texto abaixo carrega os dados do caso, as respostas do roteiro, as transcrições e as regras de redação.
+          Cole inteiro na ferramenta de IA autorizada pela coordenação. Ele é fechado de propósito: a IA redige, não avalia,
+          e tem instrução expressa de não declarar desfecho — isso é decisão da coordenação.
+        </p>
+        ${semMaterial ? `<div class="aviso neutro" style="margin-top:14px">Nenhuma pergunta do roteiro foi respondida ainda. O texto sai só com os dados do caso.</div>` : ''}
+        <pre class="promptbox" id="prompt">${esc(prompt)}</pre>
+        <div class="acoes" style="margin-top:13px">
+          <button class="btn" data-acao="copiarPrompt">Copiar o texto inteiro</button>
+          <span class="note" id="copiastatus">${prompt.length.toLocaleString('pt-BR')} caracteres</span>
+        </div>
+        <p class="sub" style="margin-top:12px">O que a IA devolver entra nos campos abaixo e é seu para conferir. Nomes, datas e citações são o que mais falha — a responsabilidade do texto continua sua.</p>
+      </div>
+    </div>
+    <form id="f-relatorio">
+      ${BLOCOS_RELATORIO.map(([ch, titulo, sub, dica], i) => `
+        <div class="sec">
+          <div class="sech"><h3>${i+1}. ${esc(titulo)}</h3><span class="note">${esc(sub)}</span></div>
+          <div class="card"><textarea class="qa" name="${ch}" rows="${i === 0 ? 5 : 7}"
+            placeholder="${esc(dica)}">${esc(blocos[ch] || '')}</textarea></div>
+        </div>`).join('')}
+      <div class="sec card">
+        <div class="acoes"><button class="btn" type="submit">Salvar relatório</button>
+          <span class="note">${rel ? 'Versão ' + rel.versao + ', salva em ' + horaBR(rel.criado_em) : 'Ainda não salvo'}</span></div>
+      </div>
+    </form>`;
+};
+
+/* ===================== pacote de entrega ===================== */
+function secaoPacote(k, entrevistas, porEnt, blocos){
+  const auto = {
+    rel: BLOCOS_RELATORIO.every(([ch]) => (blocos[ch] || '').trim().length > 40),
+    aud: entrevistas.length > 0 && entrevistas.every(e => (e.audio_url || '').trim()),
+    tra: entrevistas.length > 0 && entrevistas.every(e => e.transcricao_conferida),
+    evi: !!(k.pasta_drive_url || '').trim(),
+    pen: entrevistas.length > 0
+  };
+  const faltam = PACOTE_ITENS.filter(([ch]) => !auto[ch]);
+  return `<div class="sec">
+    <div class="sech"><h3>Pacote de entrega</h3>
+      <span class="note">${faltam.length ? faltam.length + ' item(ns) pendente(s)' : 'completo'}</span></div>
+    <div class="grid g2">
+      <div class="card">
+        <div class="eyebrow" style="margin-bottom:12px">Os cinco itens obrigatórios</div>
+        <div class="chk">
+          ${PACOTE_ITENS.map(([ch, t, d]) => `<label class="travada ${auto[ch]?'feito':''}">
+            <input type="checkbox" ${auto[ch]?'checked':''} disabled>
+            <span style="flex:1"><b>${esc(t)}</b><span>${esc(d)}</span></span></label>`).join('')}
+        </div>
+        <p class="sub" style="margin-top:11px;font-size:11.5px">Marcados sozinhos pelo sistema, a partir do que você já registrou.</p>
+      </div>
+      <div class="card">
+        <div class="eyebrow" style="margin-bottom:12px">Conferência de qualidade</div>
+        <div class="chk">
+          ${PACOTE_QUALIDADE.map(([ch, q]) => `<label>
+            <input type="checkbox" data-acao="qualidade" data-q="${ch}">
+            <span style="flex:1"><b>${esc(q)}</b></span></label>`).join('')}
+        </div>
+        <p class="sub" style="margin-top:11px;font-size:11.5px">Estas são suas. O envio só abre com as seis marcadas.</p>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="acoes">
+        <button class="btn" data-acao="enviar" data-caso="${esc(k.id)}" id="btnEnviar" disabled>Enviar à coordenação</button>
+        <span class="note" id="gatetxt">${faltam.length
+          ? 'Faltam: ' + faltam.map(x => x[1].toLowerCase()).join(', ') + '.'
+          : 'Marque as seis conferências para liberar o envio.'}</span>
+      </div>
+      <p class="sub" style="margin-top:12px">Um caso incompleto que chega à revisão volta, e o retrabalho é maior do que a conferência.</p>
+    </div>
+  </div>`;
+}
+
+/* ===================== ações do roteiro e do relatório ===================== */
+function marcaSalvo(txt){
+  const n = el('salvou');
+  if (!n) return;
+  n.textContent = txt || 'salvo';
+  clearTimeout(marcaSalvo._t);
+  marcaSalvo._t = setTimeout(() => { if (el('salvou')) el('salvou').textContent = ''; }, 1800);
+}
+
+async function gravaResposta(questao, campos){
+  const { error } = await sb.from('respostas').upsert(
+    Object.assign({ entrevista_id: S.entrevistaId, questao, atualizado_em: new Date().toISOString() }, campos),
+    { onConflict: 'entrevista_id,questao' });
+  if (error) { marcaSalvo('não salvou: ' + error.message); return false; }
+  marcaSalvo();
+  return true;
+}
+
+async function copiar(texto, retorno){
+  try {
+    await navigator.clipboard.writeText(texto);
+    if (retorno) retorno('copiado');
+  } catch (_) {
+    // navegador sem permissão de área de transferência: seleciona para o Ctrl+C
+    const pre = el('prompt');
+    if (pre) { const r = document.createRange(); r.selectNodeContents(pre);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+    if (retorno) retorno('selecionado — use Ctrl+C');
+  }
+}
+
+Object.assign(ACOES, {
+  abrirEntrevista(n){ S.entrevistaId = n.dataset.ent; S.vista = 'entrevista'; desenharVista(); },
+  abrirRelatorio(){ S.vista = 'relatorio'; desenharVista(); },
+  voltarCaso(){ S.vista = 'caso'; S.entrevistaId = null; desenharVista(); },
+
+  async opcao(n){
+    const q = n.dataset.q, o = n.dataset.o;
+    const grupo = n.parentElement;
+    const jaEstava = n.classList.contains('on');
+    grupo.querySelectorAll('.opt').forEach(b => b.classList.remove('on'));
+    if (!jaEstava) n.classList.add('on');
+    await gravaResposta(q, { opcao: jaEstava ? null : o });
+  },
+
+  async copiarApresentacao(){
+    const p = document.querySelector('.apres');
+    await copiar(p ? p.textContent : '', marcaSalvo);
+  },
+
+  async copiarPrompt(){
+    const pre = el('prompt');
+    await copiar(pre ? pre.textContent : '', t => {
+      const s = el('copiastatus'); if (s) s.textContent = t;
+    });
+  },
+
+  qualidade(){
+    const todas = Array.from(document.querySelectorAll('[data-acao="qualidade"]'));
+    const faltam = todas.filter(c => !c.checked).length;
+    const b = el('btnEnviar'), t = el('gatetxt');
+    const itensOk = !(t && /^Faltam:/.test(t.dataset.base || t.textContent));
+    if (b) b.disabled = faltam > 0;
+    if (t && !/^Faltam:/.test(t.textContent)) {
+      t.textContent = faltam ? faltam + ' conferência(s) a marcar.' : 'Pronto para enviar.';
+    }
+  }
+});
+
+Object.assign(FORMS, {
+  async 'f-entrevista'(form){
+    const f = new FormData(form); const v = n => (f.get(n)||'').toString().trim();
+    const entrevistas = await carregarEntrevistas(S.casoId);
+    const { error } = await sb.from('entrevistas').insert({
+      caso_id: S.casoId,
+      codigo: proximoCodigo(entrevistas),
+      papel_depoente: v('papel_depoente') || 'testemunha',
+      nome_depoente: v('nome_depoente') || null,
+      agendada_para: v('agendada_para') ? v('agendada_para') + 'T12:00:00Z' : null
+    });
+    if (error) erroAcao(error); else avisa('bom', 'Entrevista adicionada.');
+    desenharVista();
+  },
+
+  async 'f-dadosent'(form){
+    const f = new FormData(form); const v = n => (f.get(n)||'').toString().trim();
+    const conferida = v('transcricao_conferida') === 'true';
+    const { error } = await sb.from('entrevistas').update({
+      papel_depoente: v('papel_depoente'),
+      nome_depoente: v('nome_depoente') || null,
+      realizada_em: v('realizada_em') ? v('realizada_em') + 'T12:00:00Z' : null,
+      duracao_min: parseInt(v('duracao_min') || '0', 10) || null,
+      consentimento_gravado: v('consentimento_gravado') === 'true',
+      transcricao_conferida: conferida,
+      conferida_por: conferida ? S.pessoa.id : null,
+      conferida_em: conferida ? new Date().toISOString() : null,
+      audio_url: v('audio_url') || null,
+      transcricao_url: v('transcricao_url') || null
+    }).eq('id', S.entrevistaId);
+    if (error) erroAcao(error); else avisa('bom', 'Registro da entrevista salvo.');
+    desenharVista();
+  },
+
+  async 'f-relatorio'(form){
+    const f = new FormData(form);
+    const blocos = {};
+    BLOCOS_RELATORIO.forEach(([ch]) => blocos[ch] = (f.get(ch) || '').toString());
+    const { data: atual } = await sb.from('relatorios')
+      .select('id, versao').eq('caso_id', S.casoId).order('versao', {ascending:false}).limit(1).maybeSingle();
+    const { error } = atual
+      ? await sb.from('relatorios').update({ blocos }).eq('id', atual.id)
+      : await sb.from('relatorios').insert({ caso_id: S.casoId, versao: 1, blocos, autor_id: S.pessoa.id });
+    if (error) erroAcao(error); else avisa('bom', 'Relatório salvo.');
+    desenharVista();
+  }
+});
+
+/* as respostas do roteiro salvam sozinhas: refazer a tela a cada letra
+   tiraria o cursor do campo, então aqui não se redesenha nada */
+function ligarAutosalvamento(raiz){
+  raiz.querySelectorAll('textarea.qa[data-q]').forEach(t => {
+    let antes = t.value;
+    t.addEventListener('blur', async () => {
+      if (t.value === antes) return;
+      antes = t.value;
+      await gravaResposta(t.dataset.q, { relato: t.value });
+    });
+  });
+}
+
 /* ===================== desenho ===================== */
 function desenhar(){
   const r = el('root');
@@ -1154,6 +1779,7 @@ async function desenharVista(){
   try { alvo.innerHTML = await fn(); }
   catch (e) { alvo.innerHTML = erroVista(e); }
   ligarVista(alvo);
+  ligarAutosalvamento(alvo);
   // mantém o destaque da aba certa quando a ficha de um caso está aberta
   document.querySelectorAll('.snav button').forEach(b =>
     b.setAttribute('aria-current', String(b.dataset.v === (S.vista === 'caso' ? S.voltarPara : S.vista))));
