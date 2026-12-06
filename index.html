@@ -238,7 +238,7 @@ tr.clicavel:hover td{background:var(--sink)}
 <script>
 const SUPABASE_URL = 'https://ikemgbfnntkocxqlrsom.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BIK5OTP1uvm9lEEzAniTyg_Hho9Gq3P';
-const VERSAO = 'v2.2 · 06/12/2026';
+const VERSAO = 'v2.3 · 06/12/2026';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -260,14 +260,14 @@ let S = {
   aviso: null
 };
 
-const papelRotulo = p => ({dev:'Desenvolvedor', coordenacao:'Coordenação', facilitador:'Facilitador'}[p] || '');
+const papelRotulo = p => ({dev:'Desenvolvedor', coordenacao:'Coordenação', investigador:'Investigador'}[p] || '');
 const veTudo = () => S.pessoa && (S.pessoa.papel === 'dev' || S.pessoa.papel === 'coordenacao');
 const iniciais = nome => (nome||'').split(/\s+/).filter(w => w.length > 2).slice(0,2).map(w => w[0]).join('').toUpperCase();
 
 /* ===================== navegação por papel ===================== */
 function navItens(){
   if (!S.pessoa) return [];
-  if (S.pessoa.papel === 'facilitador')
+  if (S.pessoa.papel === 'investigador')
     return [['carteira','Minha carteira'], ['entregas','Entregas']];
   const base = [['painel','Painel do contrato'], ['distribuicao','Distribuição'], ['revisao','Fila de revisão'], ['equipe','Equipe']];
   if (S.pessoa.papel === 'dev') base.push(['sistema','Sistema']);
@@ -563,7 +563,7 @@ const VISTAS = {
     const lista = (casos||[]).sort((a,b) => ordemRelato(a.numero_relato) - ordemRelato(b.numero_relato));
 
     const html = cab('Entrada do contrato', 'Distribuição',
-      'O caso não chega pronto ao facilitador: baixar o relato, avaliar a criticidade, levantar contatos e pedir apoio ao RH vêm antes de direcionar.')
+      'O caso não chega pronto ao investigador: baixar o relato, avaliar a criticidade, levantar contatos e pedir apoio ao RH vêm antes de direcionar.')
     + `<div class="sec">
         <div class="sech"><h3>Trazer relatos do Contato Seguro</h3><span class="note">Um número por linha</span></div>
         <form class="card frm" id="f-lote">
@@ -612,7 +612,7 @@ const VISTAS = {
     if (error) return erroVista(error);
     const lista = (data||[]).sort((a,b) => ordemRelato(a.numero_relato) - ordemRelato(b.numero_relato));
     const html = cab('Revisão técnica', 'Fila de revisão',
-      'Os casos chegam aqui quando o facilitador envia o pacote completo.');
+      'Os casos chegam aqui quando o investigador envia o pacote completo.');
     if (!lista.length) return html + `<div class="sec">${vazio('A fila está vazia','Nada aguardando sua revisão no momento.')}</div>`;
     return html + `<div class="sec"><div class="tbl-wrap"><table>
       <thead><tr><th>Relato</th><th>Empresa</th><th>Carteira</th><th>Criticidade</th><th>Prazo</th><th>Situação</th></tr></thead>
@@ -627,7 +627,7 @@ const VISTAS = {
     </table></div></div>`;
   },
 
-  /* ---------- carteira do facilitador ---------- */
+  /* ---------- carteira do investigador ---------- */
   async carteira(){
     const nomes = S.carteiras.map(c => c.nome).join(' · ') || '—';
     const ids = S.carteiras.map(c => c.id);
@@ -890,7 +890,7 @@ const VISTAS = {
           <td class="sub" style="font-size:12px;color:var(--graphite)">${esc(p.email)}</td>
           <td>${esc(papelRotulo(p.papel))}</td>
           <td>${esc((porPessoa[p.id]||[]).join(' · ') || '—')}</td>
-          <td class="tnum">${p.papel === 'facilitador' ? cargaDe(p.id) : '—'}</td>
+          <td class="tnum">${p.papel === 'investigador' ? cargaDe(p.id) : '—'}</td>
           <td>${p.auth_user_id ? '<span class="pill ok"><i class="dot"></i>Feito</span>' : '<span class="pill flat">Pendente</span>'}</td>
         </tr>`).join('')}</tbody></table></div>
       <p class="selo">Quem não está nesta lista não entra no sistema, mesmo conseguindo um link de acesso. O cadastro é um ato deliberado da coordenação.</p>`;
@@ -937,7 +937,7 @@ function descreveAuditoria(a){
   const d = a.detalhe || {};
   if (a.acao === 'caso.importado')    return 'Caso importado do canal';
   if (a.acao === 'caso.direcionado')  return 'Direcionado para ' + (d.carteira || 'uma carteira');
-  if (a.acao === 'caso.aceito')       return 'Aceito pelo facilitador';
+  if (a.acao === 'caso.aceito')       return 'Aceito pelo investigador';
   if (a.acao === 'caso.enviado')      return 'Enviado à coordenação para revisão';
   if (a.acao === 'caso.alterado') {
     const partes = [];
