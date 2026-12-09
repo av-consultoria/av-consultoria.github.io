@@ -270,7 +270,7 @@ textarea.qa[readonly]{background:var(--sink);color:var(--mute)}
 <script>
 const SUPABASE_URL = 'https://ikemgbfnntkocxqlrsom.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BIK5OTP1uvm9lEEzAniTyg_Hho9Gq3P';
-const VERSAO = 'v3.0 · 06/12/2026';
+const VERSAO = 'v3.1 · 09/12/2026';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -337,6 +337,7 @@ function menuHTML(){
   return `<div class="scrim" data-act="fechar"></div><div class="menu">
     <div class="mgroup" style="padding-top:6px">Sessão</div>
     <button data-act="trocarsenha">Trocar a senha<span class="sub">recomendado no primeiro acesso</span></button>
+    <button data-act="trocarconta">Trocar de conta<span class="sub">sair e entrar com outro e-mail</span></button>
     <hr>
     <button data-act="sair">Sair da conta<span class="sub">${esc(S.pessoa ? S.pessoa.email : '')}</span></button>
   </div>`;
@@ -528,7 +529,7 @@ const VISTAS = {
   async painel(){
     const c = S.contrato || {};
     const { data: casos, error } = await sb.from('casos')
-      .select('id, situacao, etapa, carteira_id, prazo_cliente')
+      .select('id, numero_relato, situacao, etapa, carteira_id, prazo_cliente')
       .eq('contrato_id', c.id);
     if (error) return erroVista(error);
 
@@ -543,12 +544,54 @@ const VISTAS = {
         <div class="kpi"><div class="n tnum">${n(x=>x.situacao==='aprovado')}</div><div class="l">Aprovadas</div><div class="d">Prontas para entrega</div></div>
       </div>`;
 
-    if (!total) return html + `<div class="sec">${vazio('O contrato ainda não tem casos',
-      'Os casos entram pela aba Distribuição, a partir dos relatos baixados do Contato Seguro. A partir daí este painel passa a mostrar movimento real.')}</div>`;
-
     const { data: carts } = await sb.from('carteiras')
       .select('id, nome, cota_mensal, carteira_membros(pessoas(nome_completo))')
       .eq('contrato_id', c.id).order('nome');
+    const nomeCarteira = id => { const k = (carts||[]).find(x => x.id === id); return k ? k.nome : '—'; };
+
+    const { data: pend } = await sb.from('contatos')
+      .select('id, nome, telefone, situacao, caso_id')
+      .in('situacao', ['pendente','nao_localizado']);
+    const porId = {}; casos.forEach(x => porId[x.id] = x);
+    const alertas = (pend || [])
+      .map(x => ({ ...x, caso: porId[x.caso_id] }))
+      .filter(x => x.caso && !['aprovado','cancelado'].includes(x.caso.situacao));
+
+    const blocoAlertas = alertas.length ? `<div class="sec">
+      <div class="sech"><h3>Contatos que não deram certo</h3>
+        <span class="note">${alertas.length} aguardando novo caminho seu</span></div>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Relato</th><th>Carteira</th><th>Quem</th><th>Telefone</th><th>Situação</th></tr></thead>
+        <tbody>${alertas.map(x => `<tr class="clicavel" data-acao="abrir" data-caso="${esc(x.caso.id)}">
+          <td class="rel">${esc(x.caso.numero_relato)}</td>
+          <td>${esc(nomeCarteira(x.caso.carteira_id))}</td>
+          <td>${esc(x.nome)}</td>
+          <td class="mono">${esc(x.telefone || '—')}</td>
+          <td>${pillContato(x.situacao)}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>
+      <p class="sub" style="margin-top:11px">O investigador tentou e não conseguiu. Abra o caso e indique outro contato, ou registre que a diligência se esgotou.</p>
+    </div>` : '';
+
+    const blocoContrato = `<div class="sec">
+      <div class="sech"><h3>Ajustes do contrato</h3><span class="note">Volume, cota e os textos das entrevistas</span></div>
+      <form class="card frm" id="f-contrato">
+        ${campo('volume_contratado','Denúncias contratadas', c.volume_contratado, 'number', 'min="0"')}
+        ${campo('cota_mensal','Cota mensal por carteira', c.cota_mensal, 'number', 'min="0"')}
+        <label class="field wide"><span>Abertura — testemunha, gestor, RH e demais</span>
+          <textarea name="abertura_testemunha" rows="7">${esc(c.abertura_testemunha||'')}</textarea>
+          <span class="dica"><b>{CONSULTOR}</b> vira o nome de quem está entrevistando.</span></label>
+        <label class="field wide"><span>Abertura — denunciante identificado</span>
+          <textarea name="abertura_denunciante" rows="7">${esc(c.abertura_denunciante||'')}</textarea></label>
+        <label class="field wide"><span>Encerramento — dito ao final de toda entrevista</span>
+          <textarea name="encerramento" rows="4">${esc(c.encerramento||'')}</textarea></label>
+        <div class="acoes wide"><button class="btn" type="submit">Salvar contrato</button>
+          <span class="note">Vale para as entrevistas daqui em diante. Caso a caso você ainda pode ajustar ao direcionar.</span></div>
+      </form>
+    </div>`;
+
+    if (!total) return html + blocoContrato + `<div class="sec">${vazio('O contrato ainda não tem casos',
+      'Os casos entram pela aba Distribuição, a partir dos relatos baixados do Contato Seguro. A partir daí este painel passa a mostrar movimento real.')}</div>`;
 
     const linhas = (carts||[]).map(k => {
       const meus = casos.filter(x => x.carteira_id === k.id);
@@ -567,7 +610,7 @@ const VISTAS = {
       </tr>`;
     }).join('');
 
-    return html + `<div class="sec grid g4">
+    return html + blocoAlertas + `<div class="sec grid g4">
         <div class="kpi"><div class="n tnum">${n(x=>x.situacao==='importado')}</div><div class="l">A distribuir</div></div>
         <div class="kpi"><div class="n tnum">${n(x=>x.situacao==='direcionado')}</div><div class="l">Aguardando aceite</div></div>
         <div class="kpi"><div class="n tnum">${n(x=>x.situacao==='em_apuracao')}</div><div class="l">Em apuração</div></div>
@@ -579,7 +622,7 @@ const VISTAS = {
           <thead><tr><th>Carteira</th><th>Aguardando aceite</th><th>Em apuração</th><th>Em revisão</th><th>Devolvidos</th><th>Aprovados</th><th>Carga do mês</th></tr></thead>
           <tbody>${linhas}</tbody>
         </table></div>
-      </div>`;
+      </div>` + blocoContrato;
   },
 
   /* ---------- distribuição ---------- */
@@ -738,6 +781,7 @@ const VISTAS = {
     const coord = veTudo();
     const p = prep(k);
     const entrevistas = await carregarEntrevistas(k.id);
+    const contatos = await carregarContatos(k.id);
     const porEnt = await carregarRespostas(entrevistas.map(x => x.id));
     const { data: relAtual } = await sb.from('relatorios')
       .select('blocos').eq('caso_id', k.id).order('versao', {ascending:false}).limit(1).maybeSingle();
@@ -818,7 +862,16 @@ const VISTAS = {
           </div>
         </form>
       </div>`;
-    } else if (p.observacao) {
+    } else {
+      if ((p.observacao_revisao || '').trim() && k.situacao === 'devolvido') {
+        html += `<div class="sec card" style="border-color:var(--crit)">
+          <div class="ctitle">O que a coordenação pediu para corrigir</div>
+          <p class="sub" style="margin-top:8px;color:var(--graphite);font-size:13.5px;white-space:pre-wrap">${esc(p.observacao_revisao)}</p>
+          <p class="sub" style="margin-top:10px">Corrija e envie de novo pelo mesmo botão do pacote de entrega.</p>
+        </div>`;
+      }
+    }
+    if (!coord && p.observacao) {
       html += `<div class="sec card"><div class="ctitle">Observação da coordenação</div>
         <p class="sub" style="margin-top:8px;color:var(--graphite);font-size:13.5px;white-space:pre-wrap">${esc(p.observacao)}</p></div>`;
     }
@@ -832,6 +885,12 @@ const VISTAS = {
         <form class="card frm" id="f-direcionar">
           ${escolha('carteira_id','Carteira', k.carteira_id||'', [['','Selecione…']].concat((carts||[]).map(c=>[c.id,c.nome])))}
           ${campo('prazo_interno','Prazo interno', k.prazo_interno, 'date')}
+          <label class="field wide"><span>Texto de abertura desta apuração</span>
+            <textarea name="abertura_texto" rows="7">${esc(k.abertura_texto || (S.contrato && S.contrato.abertura_testemunha) || '')}</textarea>
+            <span class="dica">Vem do contrato e você ajusta aqui se este caso pedir outra coisa.
+              <b>{CONSULTOR}</b> é trocado pelo nome de quem estiver entrevistando.
+              Para o denunciante identificado, o sistema usa o texto próprio do contrato.</span>
+          </label>
           <div class="acoes wide">
             <button class="btn" type="submit">${k.situacao === 'importado' ? 'Direcionar caso' : 'Trocar de carteira'}</button>
             ${incompleta ? '<span class="note">A preparação ainda não está completa. Você pode direcionar assim mesmo.</span>' : ''}
@@ -864,18 +923,64 @@ const VISTAS = {
       }).join('')}</div>
     </div>`;
 
+    /* --- contatos: quem ouvir, e o que aconteceu em cada tentativa --- */
+    if (coord || ['direcionado','em_apuracao','devolvido','em_revisao','aprovado'].includes(k.situacao)) {
+      html += secaoContatos(k, contatos, coord);
+    }
+
     /* --- entrevistas, relatório e pacote: o trabalho em si --- */
     const trabalhando = ['em_apuracao','devolvido','em_revisao','aprovado'].includes(k.situacao);
+    const escritos = BLOCOS_RELATORIO.filter(([ch]) => (blocosRel[ch]||'').trim()).length;
     if (trabalhando || coord) {
       html += secaoEntrevistas(k, entrevistas, porEnt, !coord || S.pessoa.papel === 'dev');
       html += `<div class="sec card">
         <div class="ctitle">Relatório preliminar</div>
         <p class="sub" style="margin-top:8px;font-size:13px;color:var(--graphite)">
-          Cinco blocos. O sistema monta o texto com as regras de redação e os fatos do caso, para você gerar na IA autorizada e conferir aqui.</p>
+          ${coord
+            ? 'O relatório e os arquivos do caso ficam na pasta do Drive. Aqui você vê o que o investigador escreveu nos cinco blocos.'
+            : 'Cinco blocos. O sistema monta o texto com as regras de redação e os fatos do caso, para você gerar na IA autorizada e conferir aqui.'}</p>
         <div class="acoes" style="margin-top:14px">
-          <button class="btn" data-acao="abrirRelatorio">Abrir o relatório</button>
-          <span class="note">${BLOCOS_RELATORIO.filter(([ch]) => (blocosRel[ch]||'').trim()).length} de 5 blocos escritos.</span>
+          ${coord && (k.pasta_drive_url||'').trim()
+            ? `<a class="btn" href="${esc(k.pasta_drive_url)}" target="_blank" rel="noopener">Abrir a pasta do caso no Drive</a>` : ''}
+          <button class="btn ${coord ? 'ghost' : ''}" data-acao="abrirRelatorio">${coord ? 'Ver o relatório escrito' : 'Abrir o relatório'}</button>
+          <span class="note">${escritos} de 5 blocos escritos.</span>
         </div>
+        ${coord && !(k.pasta_drive_url||'').trim()
+          ? '<p class="sub" style="margin-top:11px">Este caso ainda não tem a pasta do Drive informada nos dados acima.</p>' : ''}
+      </div>`;
+    }
+
+    /* --- revisão da coordenação: aprovar ou devolver --- */
+    if (coord && ['em_revisao','devolvido'].includes(k.situacao)) {
+      html += `<div class="sec">
+        <div class="sech"><h3>Revisão</h3><span class="note">O desfecho é seu</span></div>
+        <div class="card">
+          <div class="frm">
+            <label class="field"><span>Desfecho</span>
+              <select id="desfecho">
+                ${[['','Escolha…'],['Procedente','Procedente'],['Improcedente','Improcedente'],
+                   ['Inconclusivo','Inconclusivo'],['Insuficiência de dados','Insuficiência de dados'],
+                   ['Perda do objeto','Perda do objeto']]
+                  .map(([v,l]) => `<option value="${esc(v)}"${v===(k.desfecho||'')?' selected':''}>${esc(l)}</option>`).join('')}
+              </select></label>
+            <label class="field wide"><span>Fundamentação</span>
+              <textarea id="fundamentacao" rows="5"
+                placeholder="Por que este é o desfecho, com base no que foi apurado. Para devolver, escreva aqui o que precisa ser corrigido.">${esc(k.desfecho_fundamentacao || '')}</textarea>
+              <span class="dica">Sem fundamentação escrita o banco recusa o desfecho. A exigência vale também para você.</span></label>
+          </div>
+          <div class="acoes" style="margin-top:14px">
+            <button class="btn" data-acao="aprovarCaso" data-caso="${esc(k.id)}">Aprovar e encerrar</button>
+            <button class="btn ghost" data-acao="devolverCaso" data-caso="${esc(k.id)}">Devolver ao investigador</button>
+          </div>
+        </div>
+      </div>`;
+    }
+
+    if (k.situacao === 'aprovado' && k.desfecho) {
+      html += `<div class="sec card">
+        <div class="ctitle">Encerrado</div>
+        <p class="sub" style="margin-top:8px"><b>${esc(k.desfecho)}</b> · ${horaBR(k.encerrado_em)}</p>
+        <p class="sub" style="margin-top:8px;color:var(--graphite);font-size:13.5px;white-space:pre-wrap">${esc(k.desfecho_fundamentacao||'')}</p>
       </div>`;
     }
     if (!coord && ['em_apuracao','devolvido'].includes(k.situacao)) {
@@ -1166,6 +1271,7 @@ const FORMS = {
     const { error } = await sb.from('casos').update({
       carteira_id: v('carteira_id'),
       prazo_interno: v('prazo_interno') || null,
+      abertura_texto: v('abertura_texto') || null,
       situacao: 'direcionado',
       etapa: 'planejamento',
       direcionado_em: new Date().toISOString(),
@@ -1220,13 +1326,45 @@ const ROTEIRO = [
   ]}
 ];
 
-const APRESENTACAO = `Bom dia. Meu nome é {CONSULTOR} e falo em nome da AV Consultoria em Integridade, contratada por {EMPRESA} para apurar relatos recebidos pelo canal de denúncias.
+/* Quem não é da empresa não responde ao roteiro de conformidade: responde
+   ao que viu. Três perguntas, abertas. */
+const ROTEIRO_EXTERNO = [
+  {s:'X', t:'Relato de quem não é da empresa', qs:[
+    {q:'Poderia me falar sobre o caso denunciado, em detalhes?', a:'',
+     d:'Deixe a pessoa falar até o fim antes de perguntar qualquer coisa.'},
+    {q:'Há testemunhas que presenciaram os fatos alegados?', a:'Sim / Não / Não sabe',
+     d:'Registre nome e como encontrá-las, se a pessoa quiser indicar.'},
+    {q:'Há alguma outra evidência que queira compartilhar?', a:'Sim / Não / Não sabe',
+     d:'Documentos, mensagens, imagens, boletim de ocorrência.'}
+  ]}
+];
+const VINCULOS = [['colaborador','Colaborador da empresa'], ['externo','Não é colaborador']];
+const roteiroDe = v => v === 'externo' ? ROTEIRO_EXTERNO : ROTEIRO;
 
-Sou externo à companhia. Não represento a chefia nem o RH, e não tenho interesse no resultado desta apuração. Não parto da ideia de que alguém errou.
+/* A abertura é do contrato e a coordenação ajusta caso a caso: quem fala com
+   um denunciante identificado não abre a conversa como quem fala com uma
+   testemunha. */
+function textoAbertura(caso, papel){
+  const c = S.contrato || {};
+  const proprio = (caso && caso.abertura_texto || '').trim();
+  const t = proprio
+    || (papel === 'denunciante' ? c.abertura_denunciante : c.abertura_testemunha)
+    || 'A coordenação ainda não definiu o texto de abertura deste contrato.';
+  /* o nome trocado é sempre o de quem está entrevistando agora, inclusive no
+     texto que a coordenação escreveu para este caso */
+  return t.replace(/\{CONSULTOR\}/g, S.pessoa ? S.pessoa.nome_completo : '')
+          .replace(/\{EMPRESA\}/g, caso && caso.empresas ? caso.empresas.nome : 'a companhia');
+}
 
-Esta conversa é confidencial. O conteúdo vai para um relatório técnico, com acesso restrito a quem tem autorização. Sua participação é voluntária: você pode não responder a qualquer pergunta e pode encerrar quando quiser.
-
-Preciso do seu consentimento para gravar a conversa. A gravação existe para que o relatório reproduza fielmente o que você disser, e não a minha memória. Você autoriza?`;
+const SIT_CONTATO = {
+  previsto:       ['A contatar',     'flat'],
+  realizado:      ['Entrevistado',   'ok'],
+  pendente:       ['Pendente',       'crit'],
+  nao_localizado: ['Não localizado', 'warn'],
+  recusou:        ['Recusou',        'warn']
+};
+const pillContato = s => { const [l,c] = SIT_CONTATO[s] || [s,'flat'];
+  return `<span class="pill ${c}"><i class="dot"></i>${esc(l)}</span>`; };
 
 const PAPEIS_DEPOENTE = [['denunciante','Denunciante'], ['denunciado','Denunciado'],
                          ['testemunha','Testemunha'], ['gestor','Gestor'], ['rh','RH'], ['outro','Outro']];
@@ -1268,7 +1406,7 @@ function montarPrompt(k, entrevistas, respostasPorEntrevista){
   L.push('Siga as regras abaixo à risca. Elas não são preferências de estilo: são o que mantém os relatórios da equipe comparáveis entre si.');
   L.push('');
   L.push('REGRAS INEGOCIÁVEIS');
-  L.push('1. NÃO CONCLUA. Não escreva que o relato é procedente, improcedente, comprovado, infundado ou equivalente. Não sugira o desfecho. O desfecho é decisão exclusiva da coordenação, tomada depois da revisão. Se o material apontar para uma direção, descreva o que o material mostra e pare aí.');
+  L.push('1. CONCLUA COM FUNDAMENTAÇÃO. O relatório termina com um desfecho proposto — Procedente, Improcedente, Inconclusivo, Insuficiência de dados ou Perda do objeto — e com o porquê, amarrado ao que cada entrevista e cada documento mostram. A coordenação valida ou altera esse desfecho na revisão; ele não é definitivo, mas também não pode faltar. Nunca conclua além do que o material sustenta: se o material não decide, o desfecho é Inconclusivo ou Insuficiência de dados, e diga o que faltou.');
   L.push('2. USE SOMENTE O MATERIAL ENTREGUE abaixo. Não infira, não complete lacuna, não use conhecimento externo sobre a empresa, o setor ou condutas típicas. O que não estiver no material não existe para este relatório.');
   L.push('3. LACUNA É LACUNA. Onde faltar informação, escreva uma linha começando por "Não apurado:" dizendo o que falta. Nunca preencha com suposição.');
   L.push('4. SEM ADJETIVO AVALIATIVO. Proibido: evidente, claro, grave, preocupante, inaceitável, contundente, frágil, má-fé, consistente, robusto. Escreva "o depoente afirmou que", "o documento registra que", "os relatos divergem quanto a".');
@@ -1284,10 +1422,12 @@ function montarPrompt(k, entrevistas, respostasPorEntrevista){
   L.push('2. PLANEJAMENTO — quem foi ouvido, o que foi solicitado e por quê, na ordem em que ocorreu. Até 200 palavras.');
   L.push('3. APURAÇÃO — o que cada pessoa disse, entrevista por entrevista, na ordem dos códigos. Resumo fiel, sem interpretar. É o bloco mais longo. Até 800 palavras.');
   L.push('4. ANÁLISE — onde os relatos convergem, onde divergem, e o que o material sustenta ou deixa em aberto. Sem concluir. Até 400 palavras.');
-  L.push('5. MINUTA CONCLUSIVA — o que a apuração estabeleceu e o que permanece em aberto, com sugestões de ação proporcionais ao que foi apurado, apresentadas como sugestões. NÃO declare desfecho. Até 300 palavras.');
+  L.push('5. MINUTA CONCLUSIVA — o que a apuração estabeleceu, o desfecho proposto com a sua fundamentação, o que permanece em aberto e os planos de ação sugeridos, proporcionais ao que foi apurado. Até 400 palavras.');
+  L.push('');
+  L.push('11. ESCREVA COMO GENTE, NÃO COMO IA. Nada de travessão no meio da frase, nada de construção do tipo "não é X, é Y", nada de "vale notar", "é importante destacar", "em suma". Frases curtas, afirmativas, na ordem direta, no tom de um relatório técnico escrito por uma pessoa.');
   L.push('');
   L.push('ANTES DE ENTREGAR, confirme para si mesmo, sem escrever a conferência na resposta:');
-  L.push('- Não declarei nem sugeri desfecho.');
+  L.push('- Propus um desfecho e o fundamentei no material.');
   L.push('- Não afirmei nada que não esteja no material.');
   L.push('- Não usei adjetivo avaliativo.');
   L.push('- Toda afirmação tem fonte indicada.');
@@ -1328,8 +1468,9 @@ function montarPrompt(k, entrevistas, respostasPorEntrevista){
     const temAlguma = Object.keys(rs).some(k2 => rs[k2].opcao || (rs[k2].relato || '').trim());
     if (!temAlguma) return;
     L.push('');
-    L.push('--- ROTEIRO APLICADO NA ' + ent.codigo + ' (' + rotuloPapel(ent.papel_depoente) + ') ---');
-    ROTEIRO.forEach(bloco => {
+    L.push('--- ROTEIRO APLICADO NA ' + ent.codigo + ' (' + rotuloPapel(ent.papel_depoente)
+      + ', ' + (ent.vinculo === 'externo' ? 'não é colaborador' : 'colaborador') + ') ---');
+    roteiroDe(ent.vinculo).forEach(bloco => {
       const feitas = bloco.qs.map((q, i) => ({ q, id: bloco.s + (i+1) }))
         .filter(x => { const r = rs[x.id]; return r && (r.opcao || (r.relato || '').trim()); });
       if (!feitas.length) return;
@@ -1398,6 +1539,7 @@ function respondidas(rs){
     && (rs[k].opcao || (rs[k].relato || '').trim())).length;
 }
 const TOTAL_PERGUNTAS = ROTEIRO.reduce((n, b) => n + b.qs.length, 0);
+const totalDe = v => roteiroDe(v).reduce((n, b) => n + b.qs.length, 0);
 
 function secaoEntrevistas(k, entrevistas, porEntrevista, podeEditar){
   const linhas = entrevistas.map(e => {
@@ -1408,14 +1550,15 @@ function secaoEntrevistas(k, entrevistas, porEntrevista, podeEditar){
       <td class="tnum">${e.realizada_em ? dataBR(e.realizada_em) : '<span class="sub">a realizar</span>'}</td>
       <td>${e.consentimento_gravado ? '<span class="pill ok"><i class="dot"></i>Sim</span>' : '<span class="pill flat">Não</span>'}</td>
       <td>${e.transcricao_conferida ? '<span class="pill ok"><i class="dot"></i>Conferida</span>' : '<span class="pill warn">Pendente</span>'}</td>
-      <td>${progresso(n, TOTAL_PERGUNTAS)}</td>
+      <td>${progresso(n, totalDe(e.vinculo))}</td>
+      <td class="sub">${esc(e.vinculo === 'externo' ? 'Externo' : 'Colaborador')}</td>
     </tr>`;
   }).join('');
 
   return `<div class="sec">
     <div class="sech"><h3>Entrevistas</h3><span class="note">${entrevistas.length} registrada(s) · clique para abrir o roteiro</span></div>
     ${entrevistas.length ? `<div class="tbl-wrap"><table>
-      <thead><tr><th>Código</th><th>Quem</th><th>Realizada</th><th>Consentimento</th><th>Transcrição</th><th>Roteiro</th></tr></thead>
+      <thead><tr><th>Código</th><th>Quem</th><th>Realizada</th><th>Consentimento</th><th>Transcrição</th><th>Roteiro</th><th>Vínculo</th></tr></thead>
       <tbody>${linhas}</tbody></table></div>`
       : vazio('Nenhuma entrevista ainda', 'Cada pessoa ouvida vira uma entrevista aqui, com o roteiro completo e a transcrição.')}
     ${podeEditar ? `<form class="card frm" id="f-entrevista" style="margin-top:16px">
@@ -1428,10 +1571,60 @@ function secaoEntrevistas(k, entrevistas, porEntrevista, podeEditar){
   </div>`;
 }
 
+/* ===================== contatos a entrevistar ===================== */
+/* A coordenação indica quem ouvir e com que telefone. O investigador diz o
+   que aconteceu em cada contato. Contato pendente vira alerta no painel —
+   é assim que a Anne sabe que precisa indicar outro caminho. */
+async function carregarContatos(casoId){
+  const { data } = await sb.from('contatos').select('*').eq('caso_id', casoId).order('criado_em');
+  return data || [];
+}
+
+function secaoContatos(k, contatos, coord){
+  const pendentes = contatos.filter(c => ['pendente','nao_localizado'].includes(c.situacao)).length;
+  const feitos = contatos.filter(c => c.situacao === 'realizado').length;
+
+  const linhas = contatos.map(c => `<tr>
+    <td><b>${esc(c.nome)}</b><div class="sub">${esc(rotuloPapel(c.papel))}${c.observacao ? ' · ' + esc(c.observacao) : ''}</div></td>
+    <td class="mono" style="white-space:nowrap">${esc(c.telefone || '—')}</td>
+    <td>${pillContato(c.situacao)}${c.ultima_tentativa ? `<div class="sub">${horaBR(c.ultima_tentativa)}</div>` : ''}</td>
+    <td>${coord
+      ? `<button class="btn ghost sm" data-acao="apagarContato" data-c="${esc(c.id)}" data-nome="${esc(c.nome)}">Remover</button>`
+      : `<div class="opts">
+          ${[['realizado','Entrevistado'],['pendente','Não consegui'],['nao_localizado','Não localizado'],['recusou','Recusou']]
+            .map(([v,l]) => `<button type="button" class="opt ${c.situacao===v?'on':''}"
+              data-acao="contato" data-c="${esc(c.id)}" data-s="${v}" data-nome="${esc(c.nome)}">${l}</button>`).join('')}
+        </div>`}</td>
+  </tr>`).join('');
+
+  return `<div class="sec">
+    <div class="sech"><h3>Contatos a entrevistar</h3>
+      <span class="note">${contatos.length ? `${feitos} de ${contatos.length} entrevistados${pendentes ? ` · ${pendentes} pendente(s)` : ''}` : 'nenhum indicado ainda'}</span></div>
+    ${contatos.length ? `<div class="tbl-wrap"><table>
+      <thead><tr><th>Quem</th><th>Telefone</th><th>Situação</th><th>${coord?'':'O que aconteceu'}</th></tr></thead>
+      <tbody>${linhas}</tbody></table></div>`
+      : vazio('Nenhum contato indicado',
+          coord ? 'Informe abaixo quem deve ser ouvido e o telefone. O investigador recebe a lista junto com o caso.'
+                : 'A coordenação ainda não indicou quem você deve ouvir. Fale com a Anne.')}
+    ${!coord && pendentes ? `<div class="aviso neutro" style="margin-top:16px">
+      A coordenação já foi avisada dos contatos pendentes. Enquanto ela não indicar outro caminho,
+      registre no relatório o que você tentou.</div>` : ''}
+    ${coord ? `<form class="card frm" id="f-contato" style="margin-top:16px">
+      ${campo('nome','Nome de quem será ouvido','')}
+      ${escolha('papel','Papel','testemunha', PAPEIS_DEPOENTE)}
+      ${campo('telefone','Telefone','', 'tel')}
+      ${campo('observacao','Observação (opcional)','')}
+      <div class="acoes wide"><button class="btn sm" type="submit">Adicionar contato</button>
+        <span class="note">O investigador vê o nome, o telefone e a observação assim que o caso é direcionado.</span></div>
+    </form>` : ''}
+  </div>`;
+}
+
 /* ===================== o roteiro ===================== */
 VISTAS.entrevista = async function(){
   const { data: e, error } = await sb.from('entrevistas')
-    .select('*, casos(id, numero_relato, unidade, empresas(nome))').eq('id', S.entrevistaId).maybeSingle();
+    .select('*, casos(id, numero_relato, unidade, abertura_texto, empresas(nome))')
+    .eq('id', S.entrevistaId).maybeSingle();
   if (error) return erroVista(error);
   if (!e) return `<button class="back" data-acao="voltarCaso">← Voltar ao caso</button>`
     + `<div class="sec">${vazio('Entrevista não encontrada','Ela pode ter sido removida.')}</div>`;
@@ -1439,11 +1632,12 @@ VISTAS.entrevista = async function(){
   const { data: rsArr } = await sb.from('respostas').select('*').eq('entrevista_id', e.id);
   const rs = {}; (rsArr || []).forEach(r => rs[r.questao] = r);
   const k = e.casos || {};
-  const podeEditar = !veTudo() || S.pessoa.papel === 'dev';
-
-  const apresentacao = APRESENTACAO
-    .replace('{CONSULTOR}', S.pessoa.nome_completo)
-    .replace('{EMPRESA}', k.empresas ? k.empresas.nome : 'a companhia');
+  const vinculo = e.vinculo || 'colaborador';
+  const roteiro = roteiroDe(vinculo);
+  const total = roteiro.reduce((n, b) => n + b.qs.length, 0);
+  const feitas = Object.keys(rs).filter(q => !['LIVRE','TRANSCRICAO'].includes(q)
+    && (rs[q].opcao || (rs[q].relato || '').trim())
+    && roteiro.some(b => b.qs.some((_, i) => b.s + (i+1) === q))).length;
 
   let html = `<button class="back" data-acao="voltarCaso">← Relato ${esc(k.numero_relato || '')}</button>`
     + cab('Entrevista ' + e.codigo + ' · ' + rotuloPapel(e.papel_depoente),
@@ -1455,10 +1649,26 @@ VISTAS.entrevista = async function(){
         <span class="sub" id="salvou"></span>
       </div>`;
 
-  /* abertura da conversa */
+  /* --- vínculo: decide o roteiro --- */
+  html += `<div class="sec">
+    <div class="sech"><h3>Quem está sendo ouvido</h3><span class="note">Muda o roteiro das perguntas</span></div>
+    <div class="card">
+      <div class="opts" style="gap:8px">
+        ${VINCULOS.map(([v,l]) => `<button type="button" class="opt ${vinculo===v?'on':''}"
+          data-acao="vinculo" data-ent="${esc(e.id)}" data-v="${v}">${esc(l)}</button>`).join('')}
+      </div>
+      <p class="sub" style="margin-top:11px;font-size:12.5px">
+        Colaborador responde ao roteiro de conformidade, com as 22 perguntas.
+        Quem não é da empresa responde a três perguntas abertas sobre o que viu.
+        Trocar aqui não apaga nada: as respostas de cada roteiro ficam guardadas.
+      </p>
+    </div>
+  </div>`;
+
+  /* --- abertura da conversa --- */
   html += `<div class="sec">
     <div class="sech"><h3>Abertura da conversa</h3><span class="note">Leia antes de começar o roteiro</span></div>
-    <div class="card"><p class="apres">${esc(apresentacao)}</p>
+    <div class="card"><p class="apres">${esc(textoAbertura(k, e.papel_depoente))}</p>
       <div class="acoes" style="margin-top:14px">
         <button class="btn ghost sm" data-acao="copiarApresentacao">Copiar texto</button>
         <span class="note">Sem o consentimento registrado na gravação, a entrevista não serve como prova.</span>
@@ -1466,33 +1676,15 @@ VISTAS.entrevista = async function(){
     </div>
   </div>`;
 
-  /* dados da entrevista */
-  html += `<div class="sec">
-    <div class="sech"><h3>Registro da entrevista</h3><span class="note">Onde ficam o áudio e a transcrição</span></div>
-    <form class="card frm" id="f-dadosent">
-      ${escolha('papel_depoente','Papel', e.papel_depoente, PAPEIS_DEPOENTE)}
-      ${campo('nome_depoente','Nome do depoente', e.nome_depoente)}
-      ${campo('realizada_em','Realizada em', (e.realizada_em||'').slice(0,10), 'date')}
-      ${campo('duracao_min','Duração (min)', e.duracao_min, 'number', 'min="0"')}
-      ${escolha('consentimento_gravado','Consentimento gravado', String(e.consentimento_gravado), [['false','Não'],['true','Sim']])}
-      ${escolha('transcricao_conferida','Transcrição conferida contra o áudio', String(e.transcricao_conferida), [['false','Não'],['true','Sim']])}
-      <label class="field wide"><span>Link do áudio no Drive</span>
-        <input name="audio_url" type="url" value="${esc(e.audio_url||'')}" placeholder="https://…"></label>
-      <label class="field wide"><span>Link da transcrição no Drive</span>
-        <input name="transcricao_url" type="url" value="${esc(e.transcricao_url||'')}" placeholder="https://…"></label>
-      <div class="acoes wide"><button class="btn sm" type="submit">Salvar registro</button></div>
-    </form>
-  </div>`;
-
-  /* roteiro */
-  ROTEIRO.forEach(bloco => {
+  /* --- roteiro --- */
+  roteiro.forEach(bloco => {
     html += `<div class="sec">
       <div class="sech"><h3>${esc(bloco.s)}. ${esc(bloco.t)}</h3></div>
       <div class="card qlist">`;
     bloco.qs.forEach((q, i) => {
       const id = bloco.s + (i + 1);
       const r = rs[id] || {};
-      const ops = (q.a || '').split('/').map(s => s.trim()).filter(Boolean);
+      const ops = (q.a || '').split('/').map(x => x.trim()).filter(Boolean);
       html += `<div class="qitem">
         <div class="qnum">${esc(id)}</div>
         <div class="qbody">
@@ -1502,9 +1694,8 @@ VISTAS.entrevista = async function(){
             ${ops.length ? `<div class="opts">${ops.map(o =>
               `<button type="button" class="opt ${r.opcao === o ? 'on' : ''}" data-acao="opcao" data-q="${esc(id)}" data-o="${esc(o)}">${esc(o)}</button>`
             ).join('')}</div>` : ''}
-            <textarea class="qa" data-q="${esc(id)}" rows="2"
-              placeholder="${ops.length ? 'Resposta do depoente, nas palavras dele' : 'Resposta aberta'}"
-              ${podeEditar ? '' : 'readonly'}>${esc(r.relato || '')}</textarea>
+            <textarea class="qa" data-q="${esc(id)}" rows="${ops.length ? 2 : 4}"
+              placeholder="${ops.length ? 'Resposta do depoente, nas palavras dele' : 'Resposta do depoente, nas palavras dele'}">${esc(r.relato || '')}</textarea>
           </div>
         </div>
       </div>`;
@@ -1512,7 +1703,17 @@ VISTAS.entrevista = async function(){
     html += `</div></div>`;
   });
 
-  /* complementos */
+  /* --- encerramento, fixo como a abertura --- */
+  html += `<div class="sec">
+    <div class="sech"><h3>Encerramento</h3><span class="note">Diga isto ao final, sempre</span></div>
+    <div class="card"><p class="apres">${esc((S.contrato && S.contrato.encerramento) || '')}</p>
+      <div class="acoes" style="margin-top:14px">
+        <button class="btn ghost sm" data-acao="copiarEncerramento">Copiar texto</button>
+      </div>
+    </div>
+  </div>`;
+
+  /* --- complementos --- */
   html += `<div class="sec">
     <div class="sech"><h3>Registro complementar</h3><span class="note">O que não coube em nenhuma pergunta</span></div>
     <div class="card"><textarea class="qa" data-q="LIVRE" rows="4"
@@ -1522,10 +1723,28 @@ VISTAS.entrevista = async function(){
     <div class="sech"><h3>Transcrição</h3><span class="note">Cole aqui o texto conferido</span></div>
     <div class="card"><textarea class="qa" data-q="TRANSCRICAO" rows="8"
       placeholder="Cole a transcrição completa da ligação, já conferida contra o áudio. Ela entra no texto que o sistema monta para a IA redigir o relatório.">${esc((rs['TRANSCRICAO']||{}).relato || '')}</textarea></div>
+  </div>`;
+
+  /* --- registro: vem depois do roteiro, porque é o que se faz ao final --- */
+  html += `<div class="sec">
+    <div class="sech"><h3>Anexar a entrevista</h3><span class="note">Áudio e transcrição, na pasta do caso</span></div>
+    <form class="card frm" id="f-dadosent">
+      ${escolha('papel_depoente','Papel', e.papel_depoente, PAPEIS_DEPOENTE)}
+      ${campo('nome_depoente','Nome do depoente', e.nome_depoente)}
+      ${campo('realizada_em','Realizada em', (e.realizada_em||'').slice(0,10), 'date')}
+      ${campo('duracao_min','Duração (min)', e.duracao_min, 'number', 'min="0"')}
+      ${escolha('consentimento_gravado','Consentimento gravado', String(e.consentimento_gravado), [['false','Não'],['true','Sim']])}
+      ${escolha('transcricao_conferida','Transcrição conferida contra o áudio', String(e.transcricao_conferida), [['false','Não'],['true','Sim']])}
+      <label class="field wide"><span>Link dos arquivos desta entrevista</span>
+        <input name="audio_url" type="url" value="${esc(e.audio_url||'')}" placeholder="https://…">
+        <span class="dica">Um link só. O áudio e a transcrição ficam na mesma pasta do caso, em <b>3. Áudios</b>.</span>
+      </label>
+      <div class="acoes wide"><button class="btn" type="submit">Salvar entrevista</button>
+        <span class="note">${feitas} de ${total} perguntas respondidas.</span></div>
+    </form>
   </div>
   <div class="sec card">
-    <div class="acoes"><button class="btn ghost" data-acao="voltarCaso">Voltar ao caso</button>
-      <span class="note">${respondidas(rs)} de ${TOTAL_PERGUNTAS} perguntas respondidas.</span></div>
+    <div class="acoes"><button class="btn ghost" data-acao="voltarCaso">Voltar ao caso</button></div>
   </div>`;
   return html;
 };
@@ -1676,6 +1895,75 @@ Object.assign(ACOES, {
     await copiar(p ? p.textContent : '', marcaSalvo);
   },
 
+  async copiarEncerramento(){
+    const t = document.querySelectorAll('.apres');
+    await copiar(t.length > 1 ? t[t.length-1].textContent : '', marcaSalvo);
+  },
+
+  async vinculo(n){
+    const { error } = await sb.from('entrevistas')
+      .update({ vinculo: n.dataset.v }).eq('id', n.dataset.ent);
+    if (error) erroAcao(error);
+    desenharVista();
+  },
+
+  async contato(n){
+    const { error } = await sb.from('contatos').update({
+      situacao: n.dataset.s,
+      ultima_tentativa: new Date().toISOString(),
+      atualizado_em: new Date().toISOString()
+    }).eq('id', n.dataset.c);
+    if (error) { erroAcao(error); }
+    else if (n.dataset.s === 'pendente' || n.dataset.s === 'nao_localizado') {
+      await auditar('contato.pendente', S.casoId, { contato: n.dataset.nome });
+    }
+    desenharVista();
+  },
+
+  async apagarContato(n){
+    if (!confirm('Remover ' + n.dataset.nome + ' da lista de contatos?')) return;
+    const { error } = await sb.from('contatos').delete().eq('id', n.dataset.c);
+    if (error) erroAcao(error);
+    desenharVista();
+  },
+
+  async aprovarCaso(n){
+    const sel = el('desfecho'), fund = el('fundamentacao');
+    const d = sel ? sel.value : '', f = fund ? fund.value.trim() : '';
+    if (!d) { avisa('erro', 'Escolha o desfecho antes de aprovar.'); return desenharVista(); }
+    if (f.length < 40) { avisa('erro', 'A fundamentação precisa de pelo menos 40 caracteres. O banco recusa sem ela.'); return desenharVista(); }
+    n.disabled = true; n.textContent = 'Aprovando…';
+    const { error } = await sb.from('casos').update({
+      desfecho: d, desfecho_fundamentacao: f,
+      situacao: 'aprovado', encerrado_em: new Date().toISOString()
+    }).eq('id', n.dataset.caso);
+    if (error) { erroAcao(error); return desenharVista(); }
+    await sb.from('caso_etapas').upsert({
+      caso_id: n.dataset.caso, etapa: 'revisao',
+      concluida_em: new Date().toISOString(), concluida_por: S.pessoa.id
+    }, { onConflict: 'caso_id,etapa' });
+    await auditar('caso.aprovado', n.dataset.caso, { desfecho: d });
+    avisa('bom', 'Caso aprovado e encerrado. Ele sai da fila de revisão.');
+    ACOES.voltar();
+  },
+
+  async devolverCaso(n){
+    const fund = el('fundamentacao');
+    const f = fund ? fund.value.trim() : '';
+    if (f.length < 20) { avisa('erro', 'Escreva o que precisa ser corrigido antes de devolver.'); return desenharVista(); }
+    n.disabled = true; n.textContent = 'Devolvendo…';
+    const { error } = await sb.from('casos').update({
+      situacao: 'devolvido', etapa: 'relatorio_preliminar'
+    }).eq('id', n.dataset.caso);
+    if (error) { erroAcao(error); return desenharVista(); }
+    await sb.from('caso_preparacao').upsert({
+      caso_id: n.dataset.caso, observacao_revisao: f
+    }, { onConflict: 'caso_id' });
+    await auditar('caso.devolvido', n.dataset.caso, { motivo: f.slice(0, 200) });
+    avisa('bom', 'Caso devolvido ao investigador, com o motivo registrado.');
+    ACOES.voltar();
+  },
+
   async copiarPrompt(){
     const pre = el('prompt');
     await copiar(pre ? pre.textContent : '', t => {
@@ -1696,6 +1984,35 @@ Object.assign(ACOES, {
 });
 
 Object.assign(FORMS, {
+  async 'f-contato'(form){
+    const f = new FormData(form); const v = n => (f.get(n)||'').toString().trim();
+    if (!v('nome')) { avisa('erro','Informe o nome de quem será ouvido.'); return desenharVista(); }
+    const { error } = await sb.from('contatos').insert({
+      caso_id: S.casoId, nome: v('nome'), papel: v('papel') || 'testemunha',
+      telefone: v('telefone') || null, observacao: v('observacao') || null,
+      situacao: 'previsto', tentativas: 0
+    });
+    if (error) erroAcao(error); else avisa('bom', 'Contato adicionado.');
+    desenharVista();
+  },
+
+  async 'f-contrato'(form){
+    const f = new FormData(form); const v = n => (f.get(n)||'').toString().trim();
+    const { error } = await sb.from('contratos').update({
+      volume_contratado: parseInt(v('volume_contratado') || '0', 10) || null,
+      cota_mensal: parseInt(v('cota_mensal') || '0', 10) || null,
+      abertura_testemunha: v('abertura_testemunha') || null,
+      abertura_denunciante: v('abertura_denunciante') || null,
+      encerramento: v('encerramento') || null
+    }).eq('id', S.contrato.id);
+    if (error) { erroAcao(error); return desenharVista(); }
+    const { data } = await sb.from('contratos').select('*').eq('id', S.contrato.id).maybeSingle();
+    if (data) { S.contrato = data; S.contratos = S.contratos.map(c => c.id === data.id ? data : c); }
+    await auditar('contrato.alterado', null, { volume: v('volume_contratado') });
+    avisa('bom', 'Contrato atualizado.');
+    desenharVista();
+  },
+
   async 'f-entrevista'(form){
     const f = new FormData(form); const v = n => (f.get(n)||'').toString().trim();
     const entrevistas = await carregarEntrevistas(S.casoId);
@@ -1722,8 +2039,7 @@ Object.assign(FORMS, {
       transcricao_conferida: conferida,
       conferida_por: conferida ? S.pessoa.id : null,
       conferida_em: conferida ? new Date().toISOString() : null,
-      audio_url: v('audio_url') || null,
-      transcricao_url: v('transcricao_url') || null
+      audio_url: v('audio_url') || null
     }).eq('id', S.entrevistaId);
     if (error) erroAcao(error); else avisa('bom', 'Registro da entrevista salvo.');
     desenharVista();
@@ -1823,6 +2139,13 @@ function ligarEventos(){
     else if (a === 'login')  { S.tela = 'login'; S.aviso = null; desenhar(); }
     else if (a === 'fechar') { desenhar(); }
     else if (a === 'trocarsenha') { S.tela = 'trocarsenha'; S.aviso = null; desenhar(); }
+    else if (a === 'trocarconta') {
+      await sb.auth.signOut();
+      S = Object.assign(S, { sessao:null, pessoa:null, carteiras:[], contrato:null,
+                             casoId:null, entrevistaId:null, vista:null });
+      S.tela = 'login'; S.aviso = { tipo:'neutro', texto:'Entre com o outro e-mail.' };
+      desenhar();
+    }
     else if (a === 'porlink') { await enviarLink(); }
     else if (a === 'sair')   { await sb.auth.signOut(); S.sessao = null; S.pessoa = null; S.tela = 'abertura'; desenhar(); }
   }));
