@@ -281,7 +281,7 @@ textarea.qa[readonly]{background:var(--sink);color:var(--mute)}
 <script>
 const SUPABASE_URL = 'https://ikemgbfnntkocxqlrsom.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BIK5OTP1uvm9lEEzAniTyg_Hho9Gq3P';
-const VERSAO = 'v3.4 · 09/12/2026';
+const VERSAO = 'v3.5 · 09/12/2026';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -1355,9 +1355,10 @@ const roteiroDe = v => v === 'externo' ? ROTEIRO_EXTERNO : ROTEIRO;
 /* A abertura é do contrato e a coordenação ajusta caso a caso: quem fala com
    um denunciante identificado não abre a conversa como quem fala com uma
    testemunha. */
-function textoAbertura(caso, papel){
+function textoAbertura(caso, papel, entrevista){
   const c = S.contrato || {};
-  const proprio = (caso && caso.abertura_texto || '').trim();
+  const daEntrevista = (entrevista && entrevista.abertura_texto || '').trim();
+  const proprio = daEntrevista || (caso && caso.abertura_texto || '').trim();
   const t = proprio
     || (papel === 'denunciante' ? c.abertura_denunciante : c.abertura_testemunha)
     || 'A coordenação ainda não definiu o texto de abertura deste contrato.';
@@ -1700,11 +1701,17 @@ VISTAS.entrevista = async function(){
   /* --- abertura da conversa --- */
   html += `<div class="sec">
     <div class="sech"><h3>Abertura da conversa</h3><span class="note">Leia antes de começar o roteiro</span></div>
-    <div class="card"><p class="apres">${esc(textoAbertura(k, e.papel_depoente))}</p>
-      <div class="acoes" style="margin-top:14px">
+    <div class="card">
+      <label class="field wide"><span>O que você vai ler para ${esc(e.nome_depoente || rotuloPapel(e.papel_depoente))}</span>
+        <textarea id="ta-abertura" class="apres-edit" rows="8" data-ent="${esc(e.id)}">${esc(textoAbertura(k, e.papel_depoente, e))}</textarea>
+        <span class="dica">Ajuste as palavras para esta conversa. Salva só nesta entrevista — não muda o texto das outras nem o da coordenação.</span>
+      </label>
+      <div class="acoes" style="margin-top:12px">
+        <button class="btn sm" data-acao="salvarAbertura" data-ent="${esc(e.id)}">Salvar este texto</button>
         <button class="btn ghost sm" data-acao="copiarApresentacao">Copiar texto</button>
-        <span class="note">Sem o consentimento registrado na gravação, a entrevista não serve como prova.</span>
+        ${(e.abertura_texto||'').trim() ? `<button class="btn ghost sm" data-acao="restaurarAbertura" data-ent="${esc(e.id)}">Voltar ao texto da coordenação</button>` : ''}
       </div>
+      <p class="sub" style="margin-top:11px">Sem o consentimento registrado na gravação, a entrevista não serve como prova.</p>
     </div>
   </div>`;
 
@@ -1738,7 +1745,7 @@ VISTAS.entrevista = async function(){
   /* --- encerramento, fixo como a abertura --- */
   html += `<div class="sec">
     <div class="sech"><h3>Encerramento</h3><span class="note">Diga isto ao final, sempre</span></div>
-    <div class="card"><p class="apres">${esc((S.contrato && S.contrato.encerramento) || '')}</p>
+    <div class="card"><p class="apres" id="txt-encerramento">${esc((S.contrato && S.contrato.encerramento) || '')}</p>
       <div class="acoes" style="margin-top:14px">
         <button class="btn ghost sm" data-acao="copiarEncerramento">Copiar texto</button>
       </div>
@@ -1927,13 +1934,35 @@ Object.assign(ACOES, {
   },
 
   async copiarApresentacao(){
+    const t = el('ta-abertura');
+    if (t) return copiar(t.value, marcaSalvo);
     const p = document.querySelector('.apres');
     await copiar(p ? p.textContent : '', marcaSalvo);
   },
 
   async copiarEncerramento(){
-    const t = document.querySelectorAll('.apres');
-    await copiar(t.length > 1 ? t[t.length-1].textContent : '', marcaSalvo);
+    const p = el('txt-encerramento') || document.querySelector('.apres');
+    await copiar(p ? p.textContent : '', marcaSalvo);
+  },
+
+  async salvarAbertura(n){
+    const t = el('ta-abertura');
+    if (!t) return;
+    const texto = t.value.trim();
+    n.disabled = true; n.textContent = 'Salvando…';
+    const { error } = await sb.from('entrevistas')
+      .update({ abertura_texto: texto || null }).eq('id', n.dataset.ent);
+    if (error) { erroAcao(error); n.disabled = false; n.textContent = 'Salvar este texto'; return; }
+    avisa('bom', 'Texto de abertura salvo nesta entrevista.');
+    desenharVista();
+  },
+
+  async restaurarAbertura(n){
+    const { error } = await sb.from('entrevistas')
+      .update({ abertura_texto: null }).eq('id', n.dataset.ent);
+    if (error) return erroAcao(error);
+    avisa('bom', 'Voltou ao texto da coordenação.');
+    desenharVista();
   },
 
   async vinculo(n){
