@@ -256,6 +256,17 @@ textarea.qa[readonly]{background:var(--sink);color:var(--mute)}
 }
 .hist time{color:var(--faint);font-size:11.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* aviso de versão nova (o navegador pode servir uma página velha do cache) */
+#barra-versao{position:fixed;left:0;right:0;top:0;z-index:9999;display:flex;gap:12px;
+  align-items:center;justify-content:center;flex-wrap:wrap;
+  padding:10px max(16px,env(safe-area-inset-right,0px)) 10px max(16px,env(safe-area-inset-left,0px));
+  padding-top:calc(10px + env(safe-area-inset-top,0px));
+  background:var(--marker,#C0603A);color:#fff;font-size:13.5px;line-height:1.35;
+  box-shadow:0 2px 10px rgba(0,0,0,.18)}
+#barra-versao button{appearance:none;border:1px solid rgba(255,255,255,.65);background:transparent;
+  color:#fff;font:inherit;font-weight:600;padding:5px 12px;border-radius:999px;cursor:pointer}
+#barra-versao button:hover{background:rgba(255,255,255,.15)}
 </style>
 </head>
 <body>
@@ -270,7 +281,7 @@ textarea.qa[readonly]{background:var(--sink);color:var(--mute)}
 <script>
 const SUPABASE_URL = 'https://ikemgbfnntkocxqlrsom.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BIK5OTP1uvm9lEEzAniTyg_Hho9Gq3P';
-const VERSAO = 'v3.1 · 09/12/2026';
+const VERSAO = 'v3.2 · 09/12/2026';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -2267,6 +2278,33 @@ async function iniciar(){
 sb.auth.onAuthStateChange((evento, sessao) => {
   if (evento === 'SIGNED_IN' && !S.pessoa) iniciar();
 });
+
+/* --- a pagina pode estar velha no cache do navegador: avisa e oferece recarregar --- */
+function barraVersao(nova){
+  if (document.getElementById('barra-versao')) return;
+  const d = document.createElement('div');
+  d.id = 'barra-versao';
+  const t = document.createElement('span');
+  t.textContent = 'Ha uma versao nova do sistema (' + nova + '). Atualize para ver as ultimas correcoes.';
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = 'Atualizar agora';
+  b.addEventListener('click', () => location.reload());
+  d.appendChild(t); d.appendChild(b);
+  document.body.appendChild(d);
+}
+async function conferirVersao(){
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+  try {
+    const r = await fetch('versao.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const v = await r.json();
+    if (v && v.versao && v.versao !== VERSAO) barraVersao(String(v.versao));
+  } catch (e) { /* sem rede: segue sem avisar */ }
+}
+conferirVersao();
+setInterval(conferirVersao, 10 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) conferirVersao(); });
 
 iniciar();
 </script>
