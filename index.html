@@ -281,7 +281,7 @@ textarea.qa[readonly]{background:var(--sink);color:var(--mute)}
 <script>
 const SUPABASE_URL = 'https://ikemgbfnntkocxqlrsom.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BIK5OTP1uvm9lEEzAniTyg_Hho9Gq3P';
-const VERSAO = 'v3.3 · 09/12/2026';
+const VERSAO = 'v3.4 · 09/12/2026';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -1595,9 +1595,10 @@ function secaoEntrevistas(k, entrevistas, porEntrevista, podeEditar){
     ${podeEditar ? `<form class="card frm" id="f-entrevista" style="margin-top:16px">
       ${escolha('papel_depoente','Quem será ouvido','', PAPEIS_DEPOENTE)}
       ${campo('nome_depoente','Nome (opcional)','')}
+      ${escolha('vinculo','Vínculo com a empresa','colaborador', VINCULOS)}
       ${campo('agendada_para','Agendada para','', 'date')}
       <div class="acoes wide"><button class="btn sm" type="submit">Adicionar entrevista</button>
-        <span class="note">Entra como ${esc(proximoCodigo(entrevistas))}, na ordem em que você adicionar.</span></div>
+        <span class="note">Entra como ${esc(proximoCodigo(entrevistas))}. O vínculo decide o roteiro: colaborador abre as 22 perguntas, externo abre as 3. Dá para trocar depois, dentro da entrevista.</span></div>
     </form>` : ''}
   </div>`;
 }
@@ -2056,6 +2057,7 @@ Object.assign(FORMS, {
       codigo: proximoCodigo(entrevistas),
       papel_depoente: v('papel_depoente') || 'testemunha',
       nome_depoente: v('nome_depoente') || null,
+      vinculo: v('vinculo') || 'colaborador',
       agendada_para: v('agendada_para') ? v('agendada_para') + 'T12:00:00Z' : null
     });
     if (error) erroAcao(error); else avisa('bom', 'Entrevista adicionada.');
