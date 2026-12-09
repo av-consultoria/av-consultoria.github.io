@@ -281,7 +281,7 @@ textarea.qa[readonly]{background:var(--sink);color:var(--mute)}
 <script>
 const SUPABASE_URL = 'https://ikemgbfnntkocxqlrsom.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BIK5OTP1uvm9lEEzAniTyg_Hho9Gq3P';
-const VERSAO = 'v3.2 · 09/12/2026';
+const VERSAO = 'v3.3 · 09/12/2026';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -1417,7 +1417,7 @@ function montarPrompt(k, entrevistas, respostasPorEntrevista){
   L.push('Siga as regras abaixo à risca. Elas não são preferências de estilo: são o que mantém os relatórios da equipe comparáveis entre si.');
   L.push('');
   L.push('ANEXOS QUE MANDAM MAIS QUE ESTE TEXTO');
-  L.push('Estão anexados o MODELO DE RELATÓRIO e a MATRIZ DE DECISÃO da AV. Onde o modelo e este texto discordarem na forma, vale o modelo. Onde a matriz e o seu julgamento discordarem no desfecho, vale a matriz.');
+  L.push('Anexe, da pasta Apurações SIMPAR no Drive, o MODELO DE RELATÓRIO ("01. Relatório 167 - 168.docx") e a MATRIZ DE CONCLUSÃO ("MATRIZ DE CONCLUSÃO.xlsx"). Onde o modelo e este texto discordarem na forma, vale o modelo. Onde a matriz e o seu julgamento discordarem no desfecho, vale a matriz. Sem os dois anexos, não escreva o relatório.');
   L.push('');
   L.push('COMO ENTREGAR');
   L.push('Devolva o relatório pronto como ARQUIVO .docx, na estrutura exata do modelo anexado: mesmas seções, mesma ordem, mesmos títulos, mesma formatação. Não reorganize, não acrescente nem remova seção. Capa, cabeçalho e campos de identificação do modelo entram preenchidos com os dados do caso abaixo. Entregue o arquivo, não o texto solto na conversa.');
@@ -1430,16 +1430,28 @@ function montarPrompt(k, entrevistas, respostasPorEntrevista){
   L.push('5. ATRIBUA TUDO. Toda afirmação do relatório carrega sua fonte: o código da entrevista (E01, E02) ou o documento. Nada aparece sem origem.');
   L.push('6. CITAÇÃO LITERAL ENTRE ASPAS. O que não estiver entre aspas é resumo seu. Não invente citação.');
   L.push('7. SEPARE O PRESENCIADO DO OUVIDO. Quando o depoente relatar algo que soube por terceiros, registre assim explicitamente.');
-  L.push('8. NÃO ALTERE A ESTRUTURA. Siga a do modelo anexado. Onde o modelo não disser, use os cinco blocos abaixo, nesta ordem e com estes títulos. Não acrescente, não funda, não renomeie, não crie sumário nem introdução por conta própria.');
+  L.push('8. NÃO ALTERE A ESTRUTURA. Siga a do modelo anexado, do A) ao D), conforme o resumo abaixo. Não acrescente, não funda, não renomeie, não crie sumário nem introdução por conta própria.');
   L.push('9. PORTUGUÊS DO BRASIL, impessoal, frases curtas. Nenhum emoji, nenhuma formatação além dos títulos dos blocos.');
   L.push('10. NÃO IDENTIFIQUE O DENUNCIANTE por nome em nenhum bloco, salvo onde o material já o identifica explicitamente como parte.');
   L.push('');
-  L.push('ESTRUTURA OBRIGATÓRIA');
-  L.push('1. IDENTIFICAÇÃO — reproduza os dados do caso abaixo, sem acrescentar nada. Até 120 palavras.');
-  L.push('2. PLANEJAMENTO — quem foi ouvido, o que foi solicitado e por quê, na ordem em que ocorreu. Até 200 palavras.');
-  L.push('3. APURAÇÃO — o que cada pessoa disse, entrevista por entrevista, na ordem dos códigos. Resumo fiel, sem interpretar. É o bloco mais longo. Até 800 palavras.');
-  L.push('4. ANÁLISE — onde os relatos convergem, onde divergem, e o que o material sustenta ou deixa em aberto. Sem concluir. Até 400 palavras.');
-  L.push('5. MINUTA CONCLUSIVA — o que a apuração estabeleceu, o desfecho proposto com a sua fundamentação, o que permanece em aberto e os planos de ação sugeridos, proporcionais ao que foi apurado. Até 400 palavras.');
+  L.push('ESTRUTURA OBRIGATÓRIA (a do modelo anexado, nesta ordem)');
+  L.push('A) PLANEJAMENTO DA INVESTIGAÇÃO — tabela de identificação: empresa, subárea, número(s) da denúncia, data(s), classificações, subclassificações, vínculos de relatos, pasta na rede, denunciado(s), denunciante(s), vítima(s), testemunha(s).');
+  L.push('B) INFORMAÇÕES DO SAP — tabela com nº pessoal, nome, cargo, admissão e envolvimento de cada pessoa. O que não constar no material entra como "A confirmar (RH)".');
+  L.push('C) INVESTIGAÇÃO, com as subseções:');
+  L.push('   I. Resumo da Denúncia.');
+  L.push('   II. Planejamento da Investigação — tabela de evidências analisadas: evidência, anexo, resumo.');
+  L.push('   III. Metodologia — como as entrevistas foram feitas e o que a apuração buscou verificar.');
+  L.push('   IV. Apuração dos Fatos — uma subseção por pessoa ouvida (IV.I, IV.II, …), intitulada com o papel e o nome, com a data da entrevista.');
+  L.push('   V. Análise Consolidada — onde os relatos convergem, onde divergem, o que a evidência sustenta e o que pondera a favor e contra.');
+  L.push('   VI. Recomendações — Plano de Ação Corretivo e Preventivo, em tabela: ação, responsável, prazo.');
+  L.push('D) CONCLUSÃO — tabela classificação × resultado, a medida recomendada e as demais evidências numeradas.');
+  L.push('');
+  L.push('OS CINCO DESFECHOS DA MATRIZ, COM O CONCEITO DE CADA UM');
+  L.push('PROCEDENTE — relato classificado como denúncia que, após a investigação, teve a prática não conforme e/ou ilegal comprovada.');
+  L.push('IMPROCEDENTE — relato classificado como denúncia que, após a investigação, analisados os elementos, concluiu-se que a não conformidade/ilegalidade não aconteceu.');
+  L.push('INCONCLUSIVO — relato classificado como denúncia que, após a investigação, os elementos avaliados não foram suficientes para concluir pela procedência ou improcedência.');
+  L.push('INSUFICIÊNCIA DE DADOS — relato sem as informações mínimas para iniciar qualquer ação, avaliação ou investigação. Dados mínimos: nome do denunciado (quando identificado), identificação da empresa, unidade e/ou filial, identificação do terceiro envolvido (se o caso) e descrição dos fatos, com data, hora, local e testemunhas quando possível.');
+  L.push('PERDA DO OBJETO DENUNCIADO — a pessoa denunciada deixou de integrar o quadro da Companhia e/ou a operação foi desmobilizada, e a não conformidade estava direta e estritamente relacionada a essa pessoa e/ou operação.');
   L.push('');
   L.push('11. ESCREVA COMO GENTE, NÃO COMO IA. Nada de travessão no meio da frase, nada de construção do tipo "não é X, é Y", nada de "vale notar", "é importante destacar", "em suma". Frases curtas, afirmativas, na ordem direta, no tom de um relatório técnico escrito por uma pessoa.');
   L.push('');
