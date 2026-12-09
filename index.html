@@ -1405,15 +1405,21 @@ function montarPrompt(k, entrevistas, respostasPorEntrevista){
   L.push('Você vai redigir um RELATÓRIO PRELIMINAR DE APURAÇÃO para a AV Consultoria em Integridade.');
   L.push('Siga as regras abaixo à risca. Elas não são preferências de estilo: são o que mantém os relatórios da equipe comparáveis entre si.');
   L.push('');
+  L.push('ANEXOS QUE MANDAM MAIS QUE ESTE TEXTO');
+  L.push('Estão anexados o MODELO DE RELATÓRIO e a MATRIZ DE DECISÃO da AV. Onde o modelo e este texto discordarem na forma, vale o modelo. Onde a matriz e o seu julgamento discordarem no desfecho, vale a matriz.');
+  L.push('');
+  L.push('COMO ENTREGAR');
+  L.push('Devolva o relatório pronto como ARQUIVO .docx, na estrutura exata do modelo anexado: mesmas seções, mesma ordem, mesmos títulos, mesma formatação. Não reorganize, não acrescente nem remova seção. Capa, cabeçalho e campos de identificação do modelo entram preenchidos com os dados do caso abaixo. Entregue o arquivo, não o texto solto na conversa.');
+  L.push('');
   L.push('REGRAS INEGOCIÁVEIS');
-  L.push('1. CONCLUA COM FUNDAMENTAÇÃO. O relatório termina com um desfecho proposto — Procedente, Improcedente, Inconclusivo, Insuficiência de dados ou Perda do objeto — e com o porquê, amarrado ao que cada entrevista e cada documento mostram. A coordenação valida ou altera esse desfecho na revisão; ele não é definitivo, mas também não pode faltar. Nunca conclua além do que o material sustenta: se o material não decide, o desfecho é Inconclusivo ou Insuficiência de dados, e diga o que faltou.');
+  L.push('1. CONCLUA PELA MATRIZ, COM FUNDAMENTAÇÃO. O relatório termina com um desfecho proposto — Procedente, Improcedente, Inconclusivo, Insuficiência de dados ou Perda do objeto — obtido aplicando a matriz de decisão anexada ao que o material mostra, e com o porquê escrito, amarrado a cada entrevista e a cada documento. Diga qual critério da matriz levou a esse desfecho. A coordenação valida ou altera na revisão; o desfecho não é definitivo, mas também não pode faltar. Nunca conclua além do que o material sustenta: se o material não decide, é Inconclusivo ou Insuficiência de dados, e diga o que faltou.');
   L.push('2. USE SOMENTE O MATERIAL ENTREGUE abaixo. Não infira, não complete lacuna, não use conhecimento externo sobre a empresa, o setor ou condutas típicas. O que não estiver no material não existe para este relatório.');
   L.push('3. LACUNA É LACUNA. Onde faltar informação, escreva uma linha começando por "Não apurado:" dizendo o que falta. Nunca preencha com suposição.');
   L.push('4. SEM ADJETIVO AVALIATIVO. Proibido: evidente, claro, grave, preocupante, inaceitável, contundente, frágil, má-fé, consistente, robusto. Escreva "o depoente afirmou que", "o documento registra que", "os relatos divergem quanto a".');
   L.push('5. ATRIBUA TUDO. Toda afirmação do relatório carrega sua fonte: o código da entrevista (E01, E02) ou o documento. Nada aparece sem origem.');
   L.push('6. CITAÇÃO LITERAL ENTRE ASPAS. O que não estiver entre aspas é resumo seu. Não invente citação.');
   L.push('7. SEPARE O PRESENCIADO DO OUVIDO. Quando o depoente relatar algo que soube por terceiros, registre assim explicitamente.');
-  L.push('8. NÃO ALTERE A ESTRUTURA. Cinco blocos, nesta ordem, com estes títulos. Não acrescente, não funda, não renomeie, não crie sumário nem introdução.');
+  L.push('8. NÃO ALTERE A ESTRUTURA. Siga a do modelo anexado. Onde o modelo não disser, use os cinco blocos abaixo, nesta ordem e com estes títulos. Não acrescente, não funda, não renomeie, não crie sumário nem introdução por conta própria.');
   L.push('9. PORTUGUÊS DO BRASIL, impessoal, frases curtas. Nenhum emoji, nenhuma formatação além dos títulos dos blocos.');
   L.push('10. NÃO IDENTIFIQUE O DENUNCIANTE por nome em nenhum bloco, salvo onde o material já o identifica explicitamente como parte.');
   L.push('');
@@ -1431,7 +1437,9 @@ function montarPrompt(k, entrevistas, respostasPorEntrevista){
   L.push('- Não afirmei nada que não esteja no material.');
   L.push('- Não usei adjetivo avaliativo.');
   L.push('- Toda afirmação tem fonte indicada.');
-  L.push('- Mantive os cinco blocos, na ordem, com os títulos dados.');
+  L.push('- Segui a estrutura do modelo anexado, sem alterar nada.');
+  L.push('- O desfecho veio da matriz, e eu disse qual critério o sustenta.');
+  L.push('- Entreguei em .docx, não em texto na conversa.');
   L.push('');
   L.push('=========== MATERIAL DO CASO ===========');
   L.push('');
@@ -1509,7 +1517,7 @@ function montarPrompt(k, entrevistas, respostasPorEntrevista){
   L.push('');
   L.push('=========== FIM DO MATERIAL ===========');
   L.push('');
-  L.push('Escreva agora o relatório, começando pelo bloco 1.');
+  L.push('Monte agora o relatório no modelo anexado e entregue o arquivo .docx.');
   return L.join('\n');
 }
 
@@ -1772,6 +1780,10 @@ VISTAS.relatorio = async function(){
   + `<div class="sec">
       <div class="sech"><h3>Texto para a IA</h3><span class="note">Monta sozinho a partir do caso e das entrevistas</span></div>
       <div class="card">
+        <div class="aviso neutro" style="margin-bottom:14px">
+          <b>Antes de colar:</b> anexe na IA o <b>modelo de relatório</b> e a <b>matriz de decisão</b>, que estão na pasta do contrato no Drive.
+          O texto abaixo manda a IA seguir os dois e devolver o arquivo .docx pronto.
+        </div>
         <p class="sub" style="font-size:13px;color:var(--graphite);line-height:1.75">
           O texto abaixo carrega os dados do caso, as respostas do roteiro, as transcrições e as regras de redação.
           Cole inteiro na ferramenta de IA autorizada pela coordenação. Ele é fechado de propósito: a IA redige, não avalia,
