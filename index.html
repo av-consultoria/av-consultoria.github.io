@@ -196,6 +196,9 @@ tr:last-child td{border-bottom:none}
 /* ---------- listas de casos ---------- */
 tr.clicavel{cursor:pointer}
 tr.clicavel:hover td{background:var(--sink)}
+.kpi.clicavel{cursor:pointer;transition:border-color .12s,transform .12s}
+.kpi.clicavel:hover{border-color:var(--info);transform:translateY(-1px)}
+.kpi.clicavel .d{color:var(--info)}
 .rel{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pill.warn{background:var(--warn-bg);color:var(--warn)}
 .pill.crit{background:var(--crit-bg);color:var(--crit)}
@@ -281,7 +284,7 @@ textarea.qa[readonly]{background:var(--sink);color:var(--mute)}
 <script>
 const SUPABASE_URL = 'https://ikemgbfnntkocxqlrsom.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BIK5OTP1uvm9lEEzAniTyg_Hho9Gq3P';
-const VERSAO = 'v3.5 · 09/12/2026';
+const VERSAO = 'v4.0 · 19/12/2026';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -300,6 +303,7 @@ let S = {
   voltarPara: null,    // aba de origem da ficha
   menu: false,
   dados: {},
+  filtros: {},         // filtros da tela Todos os casos
   flash: null,         // aviso dentro da vista
   aviso: null
 };
@@ -313,7 +317,7 @@ function navItens(){
   if (!S.pessoa) return [];
   if (S.pessoa.papel === 'investigador')
     return [['carteira','Minha carteira'], ['entregas','Entregas']];
-  const base = [['painel','Painel do contrato'], ['distribuicao','Distribuição'], ['revisao','Fila de revisão'], ['equipe','Equipe']];
+  const base = [['painel','Painel do contrato'], ['distribuicao','Distribuição'], ['casos','Todos os casos'], ['revisao','Fila de revisão'], ['equipe','Equipe']];
   if (S.pessoa.papel === 'dev') base.push(['sistema','Sistema']);
   return base;
 }
@@ -507,6 +511,31 @@ const dataBR = s => { if (!s) return '—';
 const horaBR = s => { if (!s) return '—';
   const d = new Date(s); return isNaN(d) ? '—' : d.toLocaleString('pt-BR', {dateStyle:'short', timeStyle:'short'}); };
 
+/* quantos dias faltam até a data; negativo quer dizer vencido */
+const diasAte = s => { if (!s) return null;
+  const d = new Date(String(s).length === 10 ? s + 'T12:00:00' : s);
+  if (isNaN(d)) return null;
+  const h = new Date(); h.setHours(12,0,0,0);
+  return Math.round((d - h) / 86400000); };
+
+const pillPrazo = s => {
+  const n = diasAte(s);
+  if (n === null) return '<span class="sub">—</span>';
+  const t = dataBR(s);
+  if (n < 0)   return `<span class="pill crit"><i class="dot"></i>${esc(t)} · venceu</span>`;
+  if (n === 0) return `<span class="pill crit"><i class="dot"></i>${esc(t)} · hoje</span>`;
+  if (n <= 3)  return `<span class="pill warn">${esc(t)} · ${n} dia${n > 1 ? 's' : ''}</span>`;
+  return `<span class="tnum">${esc(t)}</span>`; };
+
+/* o caso está apertado se o prazo do cliente ou o interno vence em até 3 dias */
+const prazoApertado = k => {
+  const v = [diasAte(k.prazo_cliente), diasAte(k.prazo_interno)].filter(x => x !== null);
+  return v.length ? Math.min(...v) <= 3 : false; };
+
+/* horas desde o direcionamento, para o alerta de aceite */
+const horasDesde = s => { if (!s) return null;
+  const d = new Date(s); return isNaN(d) ? null : (Date.now() - d) / 3600000; };
+
 /* ===================== campos ===================== */
 const campo = (nome, rotulo, valor, tipo='text', extra='') =>
   `<label class="field"><span>${esc(rotulo)}</span><input name="${nome}" type="${tipo}" value="${esc(valor ?? '')}" ${extra}></label>`;
@@ -540,7 +569,7 @@ const VISTAS = {
   async painel(){
     const c = S.contrato || {};
     const { data: casos, error } = await sb.from('casos')
-      .select('id, numero_relato, situacao, etapa, carteira_id, prazo_cliente')
+      .select('id, numero_relato, situacao, etapa, carteira_id, prazo_cliente, prazo_interno, direcionado_em')
       .eq('contrato_id', c.id);
     if (error) return erroVista(error);
 
@@ -584,6 +613,28 @@ const VISTAS = {
       <p class="sub" style="margin-top:11px">O investigador tentou e não conseguiu. Abra o caso e indique outro contato, ou registre que a diligência se esgotou.</p>
     </div>` : '';
 
+    const parados = casos.filter(x => x.situacao === 'direcionado' && (horasDesde(x.direcionado_em) || 0) >= 48)
+      .sort((a, b) => ordemRelato(a.numero_relato) - ordemRelato(b.numero_relato));
+
+    const blocoParados = parados.length ? `<div class="sec">
+      <div class="sech"><h3>Direcionados há mais de 48 horas sem aceite</h3>
+        <span class="note">${parados.length} caso(s) parado(s)</span></div>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Relato</th><th>Carteira</th><th>Direcionado em</th><th>Parado há</th><th>Prazo do cliente</th></tr></thead>
+        <tbody>${parados.map(x => {
+          const h = Math.floor(horasDesde(x.direcionado_em) || 0);
+          return `<tr class="clicavel" data-acao="abrir" data-caso="${esc(x.id)}">
+            <td class="rel">${esc(x.numero_relato)}</td>
+            <td>${esc(nomeCarteira(x.carteira_id))}</td>
+            <td class="tnum">${esc(horaBR(x.direcionado_em))}</td>
+            <td>${h >= 48 ? `<span class="pill crit"><i class="dot"></i>${Math.floor(h/24)} dia(s)</span>` : h + 'h'}</td>
+            <td>${pillPrazo(x.prazo_cliente)}</td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div>
+      <p class="sub" style="margin-top:11px">Abra o caso para falar com quem está na carteira ou repassar a outra pessoa.</p>
+    </div>` : '';
+
     const blocoContrato = `<div class="sec">
       <div class="sech"><h3>Ajustes do contrato</h3><span class="note">Volume, cota e os textos das entrevistas</span></div>
       <form class="card frm" id="f-contrato">
@@ -610,8 +661,9 @@ const VISTAS = {
         .map(nm => nm.split(' ')[0]).join(' · ');
       const q = s => meus.filter(x => x.situacao === s).length;
       const ativos = meus.filter(x => !['aprovado','cancelado'].includes(x.situacao)).length;
-      return `<tr>
-        <td><b>${esc(k.nome)}</b><div class="sub">${esc(pessoas||'sem pessoa vinculada')}</div></td>
+      const apertados = meus.filter(x => !['aprovado','cancelado'].includes(x.situacao) && prazoApertado(x)).length;
+      return `<tr class="clicavel" data-acao="verCasos" data-cart="${esc(k.id)}" data-sit="ativos">
+        <td><b>${esc(k.nome)}</b><div class="sub">${esc(pessoas||'sem pessoa vinculada')}${apertados ? ' · ' + apertados + ' com prazo curto' : ''}</div></td>
         <td class="tnum">${q('direcionado')}</td>
         <td class="tnum">${q('em_apuracao')}</td>
         <td class="tnum">${q('em_revisao')}</td>
@@ -621,11 +673,11 @@ const VISTAS = {
       </tr>`;
     }).join('');
 
-    return html + blocoAlertas + `<div class="sec grid g4">
-        <div class="kpi"><div class="n tnum">${n(x=>x.situacao==='importado')}</div><div class="l">A distribuir</div></div>
-        <div class="kpi"><div class="n tnum">${n(x=>x.situacao==='direcionado')}</div><div class="l">Aguardando aceite</div></div>
-        <div class="kpi"><div class="n tnum">${n(x=>x.situacao==='em_apuracao')}</div><div class="l">Em apuração</div></div>
-        <div class="kpi"><div class="n tnum">${n(x=>x.situacao==='devolvido')}</div><div class="l">Devolvidos</div></div>
+    return html + blocoParados + blocoAlertas + `<div class="sec grid g4">
+        <div class="kpi clicavel" data-acao="verCasos" data-sit="importado"><div class="n tnum">${n(x=>x.situacao==='importado')}</div><div class="l">A distribuir</div><div class="d">abrir a lista</div></div>
+        <div class="kpi clicavel" data-acao="verCasos" data-sit="direcionado"><div class="n tnum">${n(x=>x.situacao==='direcionado')}</div><div class="l">Aguardando aceite</div><div class="d">abrir a lista</div></div>
+        <div class="kpi clicavel" data-acao="verCasos" data-sit="em_apuracao"><div class="n tnum">${n(x=>x.situacao==='em_apuracao')}</div><div class="l">Em apuração</div><div class="d">abrir a lista</div></div>
+        <div class="kpi clicavel" data-acao="verCasos" data-sit="devolvido"><div class="n tnum">${n(x=>x.situacao==='devolvido')}</div><div class="l">Devolvidos</div><div class="d">abrir a lista</div></div>
       </div>
       <div class="sec">
         <div class="sech"><h3>Por carteira</h3><span class="note">Em que etapa está cada frente de trabalho</span></div>
@@ -633,6 +685,7 @@ const VISTAS = {
           <thead><tr><th>Carteira</th><th>Aguardando aceite</th><th>Em apuração</th><th>Em revisão</th><th>Devolvidos</th><th>Aprovados</th><th>Carga do mês</th></tr></thead>
           <tbody>${linhas}</tbody>
         </table></div>
+        <p class="sub" style="margin-top:11px">Clique na carteira para ver os casos ativos dela, um a um.</p>
       </div>` + blocoContrato;
   },
 
@@ -656,6 +709,9 @@ const VISTAS = {
         <form class="card frm" id="f-lote">
           ${escolha('empresa_id','Empresa', '', [['','Selecione…']].concat((emps||[]).map(e => [e.id, e.nome])))}
           ${escolha('criticidade','Criticidade', '', [['','Avaliar depois'],['Baixa','Baixa'],['Média','Média'],['Alta','Alta']])}
+          ${campo('unidade','Unidade / filial', '')}
+          ${campo('area','Área envolvida', '')}
+          ${campo('categoria','Categoria', '')}
           ${campo('recebido_em','Recebido em', hoje(), 'date')}
           ${campo('prazo_cliente','Prazo do cliente', fimDoMes(), 'date')}
           <label class="field wide"><span>Números dos relatos</span>
@@ -687,6 +743,80 @@ const VISTAS = {
             <td>${progresso(contaPrep(p), 4)}</td>
           </tr>`;
         }).join('')}</tbody>
+      </table></div>
+    </div>`;
+  },
+
+  /* ---------- todos os casos ---------- */
+  /* A coordenação precisa chegar a qualquer caso a qualquer momento, e não só
+     aos que estão na sua fila. Esta tela é a porta única: busca por número e
+     filtros que os indicadores do painel também usam. */
+  async casos(){
+    const c = S.contrato || {};
+    const f = S.filtros || (S.filtros = {});
+    const [{ data: emps }, { data: carts }, { data: dados, error }] = await Promise.all([
+      sb.from('empresas').select('id, nome').eq('contrato_id', c.id).order('nome'),
+      sb.from('carteiras').select('id, nome').eq('contrato_id', c.id).order('nome'),
+      sb.from('casos')
+        .select('id, numero_relato, unidade, criticidade, situacao, etapa, prazo_cliente, prazo_interno, direcionado_em, empresa_id, carteira_id, empresas(nome), carteiras(nome)')
+        .eq('contrato_id', c.id)
+    ]);
+    if (error) return erroVista(error);
+
+    const todos = dados || [];
+    const busca = (f.busca || '').trim().toLowerCase();
+    const lista = todos.filter(x => {
+      if (busca && !String(x.numero_relato).toLowerCase().includes(busca)
+                && !String(x.unidade || '').toLowerCase().includes(busca)) return false;
+      if (f.empresa && x.empresa_id !== f.empresa) return false;
+      if (f.carteira === 'sem' && x.carteira_id) return false;
+      if (f.carteira && f.carteira !== 'sem' && x.carteira_id !== f.carteira) return false;
+      if (f.situacao === 'ativos' && ['aprovado','cancelado'].includes(x.situacao)) return false;
+      if (f.situacao && f.situacao !== 'ativos' && x.situacao !== f.situacao) return false;
+      if (f.criticidade && (x.criticidade || '') !== f.criticidade) return false;
+      if (f.prazo === 'vencidos' && !(diasAte(x.prazo_cliente) < 0)) return false;
+      if (f.prazo === 'apertados' && !prazoApertado(x)) return false;
+      return true;
+    }).sort((a, b) => ordemRelato(a.numero_relato) - ordemRelato(b.numero_relato));
+
+    const html = cab('Contrato · ' + (c.nome || ''), 'Todos os casos',
+      'Todo caso do contrato, em qualquer situação. Clique para abrir e ajustar o que precisar.')
+    + `<div class="sec">
+        <form class="card frm" id="f-filtros">
+          <label class="field"><span>Buscar pelo relato</span>
+            <input name="busca" type="search" value="${esc(f.busca || '')}" placeholder="214"></label>
+          ${escolha('empresa','Empresa', f.empresa || '', [['','Todas']].concat((emps||[]).map(e => [e.id, e.nome])))}
+          ${escolha('carteira','Carteira', f.carteira || '', [['','Todas'],['sem','Sem carteira']].concat((carts||[]).map(k => [k.id, k.nome])))}
+          ${escolha('situacao','Situação', f.situacao || '', [['','Todas'],['ativos','Só os ativos']].concat(Object.keys(SIT).map(k => [k, SIT[k][0]])))}
+          ${escolha('criticidade','Criticidade', f.criticidade || '', [['','Todas'],['Baixa','Baixa'],['Média','Média'],['Alta','Alta']])}
+          ${escolha('prazo','Prazo', f.prazo || '', [['','Qualquer'],['apertados','Vence em até 3 dias'],['vencidos','Já vencidos']])}
+          <div class="acoes wide">
+            <button class="btn sm" type="submit">Filtrar</button>
+            <button class="btn ghost sm" type="button" data-acao="limparFiltros">Limpar</button>
+            <span class="note">${lista.length} de ${todos.length} caso(s).</span>
+          </div>
+        </form>
+      </div>`;
+
+    if (!todos.length) return html + `<div class="sec">${vazio('O contrato ainda não tem casos',
+      'Os casos entram pela aba Distribuição, a partir dos relatos baixados do Contato Seguro.')}</div>`;
+
+    if (!lista.length) return html + `<div class="sec">${vazio('Nenhum caso com esses filtros',
+      'Limpe os filtros para ver os ' + todos.length + ' casos do contrato.')}</div>`;
+
+    return html + `<div class="sec">
+      <div class="sech"><h3>Casos</h3><span class="note">clique na linha para abrir</span></div>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Relato</th><th>Empresa</th><th>Carteira</th><th>Situação</th><th>Etapa</th><th>Criticidade</th><th>Prazo do cliente</th></tr></thead>
+        <tbody>${lista.map(x => `<tr class="clicavel" data-acao="abrir" data-caso="${esc(x.id)}">
+          <td class="rel">${esc(x.numero_relato)}</td>
+          <td>${esc(x.empresas?.nome || '—')}${x.unidade ? `<div class="sub">${esc(x.unidade)}</div>` : ''}</td>
+          <td>${esc(x.carteiras?.nome || '—')}</td>
+          <td>${pillSit(x.situacao)}</td>
+          <td class="sub">${esc((ETAPAS.find(e => e[0] === x.etapa) || [,'—'])[1])}</td>
+          <td>${pillCrit(x.criticidade)}</td>
+          <td>${['aprovado','cancelado'].includes(x.situacao) ? `<span class="tnum">${esc(dataBR(x.prazo_cliente))}</span>` : pillPrazo(x.prazo_cliente)}</td>
+        </tr>`).join('')}</tbody>
       </table></div>
     </div>`;
   },
@@ -826,7 +956,7 @@ const VISTAS = {
           ${campo('prazo_interno','Prazo interno', k.prazo_interno, 'date')}
           ${escolha('comunicacao_imediata','Comunicação imediata', String(k.comunicacao_imediata), [['false','Não'],['true','Sim — avisar o cliente agora']])}
           <label class="field wide"><span>Pasta do caso no Drive</span>
-            <input name="pasta_drive_url" type="url" value="${esc(k.pasta_drive_url||'')}" placeholder="https://drive.google.com/…">
+            <input name="pasta_drive_url" type="url" value="${esc(k.pasta_drive_url||'')}" placeholder="https://drive.google.com/… ou https://…sharepoint.com/…">
             <span class="dica">Cole o link da pasta. O áudio, a transcrição e o relatório ficam lá — aqui fica o estado e o caminho.</span>
           </label>
           <div class="acoes wide"><button class="btn" type="submit">Salvar dados</button></div>
@@ -887,15 +1017,25 @@ const VISTAS = {
         <p class="sub" style="margin-top:8px;color:var(--graphite);font-size:13.5px;white-space:pre-wrap">${esc(p.observacao)}</p></div>`;
     }
 
-    /* --- direcionamento --- */
-    if (coord && ['importado','direcionado'].includes(k.situacao)) {
+    /* --- direcionamento e repasse --- */
+    /* Vale em qualquer situação ativa: o caso que já foi aceito também pode ser
+       repassado, e aí volta a aguardar o aceite de quem recebeu. */
+    if (coord && !['aprovado','cancelado'].includes(k.situacao)) {
       const incompleta = contaPrep(p) < 4;
+      const jaTem = !!k.carteira_id;
+      const aceito = ['em_apuracao','devolvido','em_revisao'].includes(k.situacao);
       html += `<div class="sec">
-        <div class="sech"><h3>${k.situacao === 'importado' ? 'Direcionar para uma carteira' : 'Redirecionar'}</h3>
-          <span class="note">${k.situacao === 'direcionado' ? 'Já direcionado — ainda sem aceite' : 'O caso passa a existir para a equipe'}</span></div>
-        <form class="card frm" id="f-direcionar">
+        <div class="sech"><h3>${jaTem ? 'Repassar ou ajustar' : 'Direcionar para uma carteira'}</h3>
+          <span class="note">${!jaTem ? 'O caso passa a existir para a equipe'
+            : aceito ? 'Já aceito — trocar a carteira devolve o caso ao aceite'
+            : 'Já direcionado — ainda sem aceite'}</span></div>
+        <form class="card frm" id="f-direcionar" data-atual="${esc(k.carteira_id || '')}">
           ${escolha('carteira_id','Carteira', k.carteira_id||'', [['','Selecione…']].concat((carts||[]).map(c=>[c.id,c.nome])))}
           ${campo('prazo_interno','Prazo interno', k.prazo_interno, 'date')}
+          ${jaTem ? `<label class="field wide"><span>Motivo do repasse</span>
+            <textarea name="motivo" rows="3" placeholder="Por que o caso está mudando de carteira."></textarea>
+            <span class="dica">Obrigatório quando você troca a carteira, e fica registrado no histórico com quem tinha o caso e para quem foi.
+              Entrevistas, transcrições e contatos já registrados continuam no caso.</span></label>` : ''}
           <label class="field wide"><span>Texto de abertura desta apuração</span>
             <textarea name="abertura_texto" rows="7">${esc(k.abertura_texto || (S.contrato && S.contrato.abertura_testemunha) || '')}</textarea>
             <span class="dica">Vem do contrato e você ajusta aqui se este caso pedir outra coisa.
@@ -903,21 +1043,41 @@ const VISTAS = {
               Para o denunciante identificado, o sistema usa o texto próprio do contrato.</span>
           </label>
           <div class="acoes wide">
-            <button class="btn" type="submit">${k.situacao === 'importado' ? 'Direcionar caso' : 'Trocar de carteira'}</button>
-            ${incompleta ? '<span class="note">A preparação ainda não está completa. Você pode direcionar assim mesmo.</span>' : ''}
+            <button class="btn" type="submit">${jaTem ? 'Salvar' : 'Direcionar caso'}</button>
+            ${incompleta && !jaTem ? '<span class="note">A preparação ainda não está completa. Você pode direcionar assim mesmo.</span>' : ''}
+            ${jaTem ? '<span class="note">Mantendo a mesma carteira, só os outros campos mudam.</span>' : ''}
           </div>
         </form>
       </div>`;
     }
 
-    /* --- aceite --- */
+    /* --- recusa registrada pelo investigador --- */
+    if (coord && (k.recusa_motivo || '').trim() && k.situacao === 'importado') {
+      html += `<div class="sec card">
+        <div class="ctitle">Um investigador não conseguiu assumir</div>
+        <p class="sub" style="margin-top:8px;color:var(--graphite);font-size:13.5px;white-space:pre-wrap">${esc(k.recusa_motivo)}</p>
+        <p class="sub" style="margin-top:8px">O caso voltou para a distribuição. Direcione a outra carteira acima.</p>
+      </div>`;
+    }
+
+    /* --- aceite ou recusa --- */
     if (!coord && k.situacao === 'direcionado') {
       html += `<div class="sec card">
         <div class="ctitle">Aceitar o caso</div>
         <p class="sub" style="margin-top:8px;font-size:13px;color:var(--graphite)">
-          Ao aceitar, o caso passa a “em apuração” e a contagem do prazo começa para você. Leia o relato na pasta do Drive antes de confirmar.</p>
+          Ao aceitar, o caso passa a “em apuração” e a contagem do prazo começa para você. Leia o relato na pasta do caso antes de confirmar.</p>
         <div class="acoes" style="margin-top:14px">
           <button class="btn" data-acao="aceitar" data-caso="${esc(k.id)}">Aceitar e começar</button>
+        </div>
+      </div>
+      <div class="sec card">
+        <div class="ctitle">Não consigo assumir</div>
+        <p class="sub" style="margin-top:8px;font-size:13px;color:var(--graphite)">
+          Use quando houver impedimento — conflito de interesse, volume, ausência. O caso volta para a distribuição e a coordenação vê o motivo.</p>
+        <label class="field wide" style="margin-top:12px"><span>Motivo</span>
+          <textarea id="motivo-recusa" rows="3" placeholder="Por que você não consegue assumir este caso."></textarea></label>
+        <div class="acoes" style="margin-top:12px">
+          <button class="btn ghost" data-acao="recusar" data-caso="${esc(k.id)}">Devolver à coordenação</button>
         </div>
       </div>`;
     }
@@ -998,13 +1158,39 @@ const VISTAS = {
       html += secaoPacote(k, entrevistas, porEnt, blocosRel);
     }
 
-    /* --- apagar (só desenvolvimento, para limpar testes) --- */
-    if (S.pessoa.papel === 'dev') {
+    /* --- cancelar: o caso real que não vai seguir --- */
+    if (coord && !['cancelado','aprovado'].includes(k.situacao)) {
+      html += `<div class="sec card">
+        <div class="ctitle">Cancelar este caso</div>
+        <p class="sub" style="margin-top:8px;font-size:13px;color:var(--graphite)">
+          Para o caso real que não terá apuração — perda do objeto antes de começar, por exemplo. Ele sai das carteiras e dos indicadores, mas continua no histórico do contrato.</p>
+        <label class="field wide" style="margin-top:12px"><span>Motivo do cancelamento</span>
+          <textarea id="motivo-cancelar" rows="3" placeholder="Por que este caso não terá apuração."></textarea></label>
+        <div class="acoes" style="margin-top:12px">
+          <button class="btn ghost" data-acao="cancelarCaso" data-caso="${esc(k.id)}" data-rel="${esc(k.numero_relato)}">Cancelar o relato ${esc(k.numero_relato)}</button>
+        </div>
+      </div>`;
+    }
+
+    if (k.situacao === 'cancelado') {
+      html += `<div class="sec card">
+        <div class="ctitle">Cancelado</div>
+        <p class="sub" style="margin-top:8px;color:var(--graphite);font-size:13.5px;white-space:pre-wrap">${esc(k.cancelado_motivo || 'Sem motivo registrado.')}</p>
+        ${coord ? `<div class="acoes" style="margin-top:14px">
+          <button class="btn ghost sm" data-acao="reabrirCaso" data-caso="${esc(k.id)}">Reabrir o caso</button>
+        </div>` : ''}
+      </div>`;
+    }
+
+    /* --- apagar: para testes e cadastros errados, com dupla confirmação --- */
+    if (coord) {
       html += `<div class="sec card">
         <div class="ctitle">Apagar este caso</div>
         <p class="sub" style="margin-top:8px;font-size:13px;color:var(--graphite)">
-          Existe para limpar relatos de teste. Apaga também a preparação, as etapas e as entrevistas do caso. Não dá para desfazer.</p>
-        <div class="acoes" style="margin-top:14px">
+          Para relatos de teste e cadastros errados. Apaga também a preparação, as etapas, os contatos e as entrevistas. Não dá para desfazer — se o caso é real e só não vai seguir, use o cancelamento acima.</p>
+        <label class="field" style="margin-top:12px"><span>Digite ${esc(k.numero_relato)} para confirmar</span>
+          <input id="conf-apagar" type="text" autocomplete="off" placeholder="${esc(k.numero_relato)}"></label>
+        <div class="acoes" style="margin-top:12px">
           <button class="btn ghost sm" data-acao="apagar" data-caso="${esc(k.id)}" data-rel="${esc(k.numero_relato)}">Apagar relato ${esc(k.numero_relato)}</button>
         </div>
       </div>`;
@@ -1144,6 +1330,15 @@ function erroAcao(e){
 /* ===================== ações ===================== */
 const ACOES = {
   abrir(n){ S.voltarPara = S.vista; S.casoId = n.dataset.caso; S.vista = 'caso'; desenharVista(); },
+
+  /* um indicador do painel ou uma carteira abre a lista já filtrada */
+  verCasos(n){
+    S.filtros = {};
+    if (n.dataset.sit)  S.filtros.situacao = n.dataset.sit;
+    if (n.dataset.cart) S.filtros.carteira = n.dataset.cart;
+    S.vista = 'casos'; S.casoId = null; desenhar();
+  },
+  limparFiltros(){ S.filtros = {}; desenharVista(); },
   voltar(){ S.vista = S.voltarPara || (navItens()[0]?.[0]); S.casoId = null; desenhar(); },
 
   async aceitar(n){
@@ -1170,8 +1365,60 @@ const ACOES = {
     desenharVista();
   },
 
+  async recusar(n){
+    const t = el('motivo-recusa');
+    const motivo = t ? t.value.trim() : '';
+    if (motivo.length < 15) { avisa('erro', 'Escreva o motivo — pelo menos 15 caracteres. A coordenação precisa saber por quê.'); return desenharVista(); }
+    const id = n.dataset.caso;
+    n.disabled = true; n.textContent = 'Devolvendo…';
+    const { error } = await sb.from('casos').update({
+      situacao: 'importado', etapa: 'triagem',
+      carteira_id: null, recusa_motivo: motivo,
+      aceito_em: null, aceito_por: null
+    }).eq('id', id);
+    if (error) { erroAcao(error); return desenharVista(); }
+    await auditar('caso.recusado', id, { motivo });
+    avisa('bom', 'Caso devolvido à coordenação com o seu motivo.');
+    ACOES.voltar();
+  },
+
+  async cancelarCaso(n){
+    const t = el('motivo-cancelar');
+    const motivo = t ? t.value.trim() : '';
+    if (motivo.length < 15) { avisa('erro', 'Escreva o motivo do cancelamento — pelo menos 15 caracteres.'); return desenharVista(); }
+    const id = n.dataset.caso, rel = n.dataset.rel;
+    if (!confirm(`Cancelar o relato ${rel}? Ele sai das carteiras e dos indicadores, mas continua no histórico.`)) return;
+    n.disabled = true; n.textContent = 'Cancelando…';
+    const { error } = await sb.from('casos').update({
+      situacao: 'cancelado', cancelado_motivo: motivo,
+      encerrado_em: new Date().toISOString()
+    }).eq('id', id);
+    if (error) { erroAcao(error); return desenharVista(); }
+    await auditar('caso.cancelado', id, { motivo });
+    avisa('bom', `Relato ${rel} cancelado.`);
+    desenharVista();
+  },
+
+  async reabrirCaso(n){
+    const id = n.dataset.caso;
+    n.disabled = true; n.textContent = 'Reabrindo…';
+    const { error } = await sb.from('casos').update({
+      situacao: 'importado', etapa: 'triagem',
+      cancelado_motivo: null, encerrado_em: null
+    }).eq('id', id);
+    if (error) { erroAcao(error); return desenharVista(); }
+    await auditar('caso.reaberto', id, {});
+    avisa('bom', 'Caso reaberto. Ele voltou para a distribuição.');
+    desenharVista();
+  },
+
   async apagar(n){
     const id = n.dataset.caso, rel = n.dataset.rel;
+    const campoConf = el('conf-apagar');
+    if (campoConf && campoConf.value.trim() !== String(rel).trim()) {
+      avisa('erro', `Para apagar, digite ${rel} no campo de confirmação.`);
+      return desenharVista();
+    }
     if (!confirm(`Apagar o relato ${rel} e tudo que está ligado a ele? Não dá para desfazer.`)) return;
     n.disabled = true; n.textContent = 'Apagando…';
     const { error } = await sb.from('casos').delete().eq('id', id);
@@ -1220,6 +1467,9 @@ const FORMS = {
       contrato_id: S.contrato.id,
       empresa_id: v('empresa_id'),
       criticidade: v('criticidade') || null,
+      unidade: v('unidade') || null,
+      area: v('area') || null,
+      categoria: v('categoria') || null,
       recebido_em: v('recebido_em') ? v('recebido_em') + 'T12:00:00Z' : null,
       prazo_cliente: v('prazo_cliente') || null,
       situacao: 'importado', etapa: 'recepcao'
@@ -1278,23 +1528,59 @@ const FORMS = {
   async 'f-direcionar'(form){
     const f = new FormData(form); const v = n => (f.get(n)||'').toString().trim();
     if (!v('carteira_id')) { avisa('erro', 'Escolha a carteira.'); return desenharVista(); }
-    const { data: cart } = await sb.from('carteiras').select('nome').eq('id', v('carteira_id')).maybeSingle();
-    const { error } = await sb.from('casos').update({
+
+    const atual = (form.dataset.atual || '').trim();
+    const trocou = !!atual && atual !== v('carteira_id');
+    const motivo = v('motivo');
+    if (trocou && motivo.length < 15) {
+      avisa('erro', 'Para trocar a carteira, escreva o motivo do repasse — pelo menos 15 caracteres.');
+      return desenharVista();
+    }
+
+    const nomeDe = async id => id
+      ? ((await sb.from('carteiras').select('nome').eq('id', id).maybeSingle()).data || {}).nome
+      : null;
+    const antes = trocou ? await nomeDe(atual) : null;
+    const depois = await nomeDe(v('carteira_id'));
+
+    /* Mantendo a mesma carteira, a situação não se mexe: a coordenação está só
+       ajustando dados de um caso que já anda. Trocando, o caso volta ao aceite. */
+    const dados = {
       carteira_id: v('carteira_id'),
       prazo_interno: v('prazo_interno') || null,
-      abertura_texto: v('abertura_texto') || null,
-      situacao: 'direcionado',
-      etapa: 'planejamento',
-      direcionado_em: new Date().toISOString(),
-      direcionado_por: S.pessoa.id
-    }).eq('id', S.casoId);
+      abertura_texto: v('abertura_texto') || null
+    };
+    if (!atual || trocou) Object.assign(dados, {
+      situacao: 'direcionado', etapa: 'planejamento',
+      direcionado_em: new Date().toISOString(), direcionado_por: S.pessoa.id,
+      aceito_em: null, aceito_por: null, recusa_motivo: null
+    });
+
+    const { error } = await sb.from('casos').update(dados).eq('id', S.casoId);
     if (error) { erroAcao(error); return desenharVista(); }
-    await sb.from('caso_etapas').upsert({
+
+    if (!atual || trocou) await sb.from('caso_etapas').upsert({
       caso_id: S.casoId, etapa: 'triagem',
       concluida_em: new Date().toISOString(), concluida_por: S.pessoa.id
     }, { onConflict: 'caso_id,etapa' });
-    await auditar('caso.direcionado', S.casoId, { carteira: cart?.nome });
-    avisa('bom', `Caso direcionado para ${cart?.nome || 'a carteira'}. A equipe já vê o caso aguardando aceite.`);
+
+    if (trocou) {
+      await auditar('caso.redirecionado', S.casoId, { de: antes, para: depois, motivo });
+      avisa('bom', `Repassado de ${antes || '—'} para ${depois || 'a carteira'}. O caso voltou a aguardar aceite, com as entrevistas e os contatos que já tinha.`);
+    } else if (!atual) {
+      await auditar('caso.direcionado', S.casoId, { carteira: depois });
+      avisa('bom', `Caso direcionado para ${depois || 'a carteira'}. A equipe já vê o caso aguardando aceite.`);
+    } else {
+      await auditar('caso.ajustado', S.casoId, {});
+      avisa('bom', 'Dados do caso salvos.');
+    }
+    desenharVista();
+  },
+
+  async 'f-filtros'(form){
+    const f = new FormData(form); const v = n => (f.get(n)||'').toString().trim();
+    S.filtros = { busca: v('busca'), empresa: v('empresa'), carteira: v('carteira'),
+                  situacao: v('situacao'), criticidade: v('criticidade'), prazo: v('prazo') };
     desenharVista();
   }
 };
@@ -2171,7 +2457,9 @@ function ligarVista(raiz){
   raiz.querySelectorAll('[data-acao]').forEach(n => {
     const acao = ACOES[n.dataset.acao];
     if (!acao) return;
-    const evento = n.type === 'checkbox' ? 'change' : 'click';
+    const evento = (n.tagName === 'SELECT' || n.tagName === 'TEXTAREA'
+                    || (n.tagName === 'INPUT' && n.type !== 'button' && n.type !== 'submit'))
+      ? 'change' : 'click';
     n.addEventListener(evento, async ev => {
       if (evento === 'click') ev.preventDefault();
       try { await acao(n); } catch (e) { erroAcao(e); desenharVista(); }
@@ -2180,6 +2468,9 @@ function ligarVista(raiz){
   raiz.querySelectorAll('form').forEach(form => {
     const fn = FORMS[form.id];
     if (!fn) return;
+    if (form.id === 'f-filtros') form.addEventListener('change', ev => {
+      if (ev.target && ev.target.tagName === 'SELECT') form.requestSubmit();
+    });
     form.addEventListener('submit', async ev => {
       ev.preventDefault();
       const b = form.querySelector('button[type=submit]');
