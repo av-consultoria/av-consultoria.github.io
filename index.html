@@ -284,7 +284,7 @@ textarea.qa[readonly]{background:var(--sink);color:var(--mute)}
 <script>
 const SUPABASE_URL = 'https://ikemgbfnntkocxqlrsom.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BIK5OTP1uvm9lEEzAniTyg_Hho9Gq3P';
-const VERSAO = 'v4.0 · 19/12/2026';
+const VERSAO = 'v4.1 · 19/12/2026';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -510,6 +510,29 @@ const dataBR = s => { if (!s) return '—';
   return isNaN(d) ? '—' : d.toLocaleDateString('pt-BR'); };
 const horaBR = s => { if (!s) return '—';
   const d = new Date(s); return isNaN(d) ? '—' : d.toLocaleString('pt-BR', {dateStyle:'short', timeStyle:'short'}); };
+
+/* ===================== WhatsApp =====================
+   Sem API e sem custo: o sistema monta o texto e abre a conversa já escrita.
+   Quem aperta enviar é a pessoa — nada sai sozinho em nome de ninguém.
+   O texto NUNCA leva conteúdo da denúncia: só o número do relato e onde olhar. */
+const soDigitos = t => String(t || '').replace(/\D+/g, '');
+const numeroZap = t => {
+  const d = soDigitos(t);
+  if (!d) return '';
+  if (d.length >= 12 && d.startsWith('55')) return d;
+  if (d.length === 10 || d.length === 11) return '55' + d;
+  return d;
+};
+const linkZap = (telefone, texto) => {
+  const n = numeroZap(telefone);
+  return 'https://wa.me/' + n + (texto ? '?text=' + encodeURIComponent(texto) : '');
+};
+const telefoneBR = t => {
+  const d = soDigitos(t).replace(/^55/, '');
+  if (d.length === 11) return `(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}`;
+  if (d.length === 10) return `(${d.slice(0,2)}) ${d.slice(2,6)}-${d.slice(6)}`;
+  return t || '—';
+};
 
 /* quantos dias faltam até a data; negativo quer dizer vencido */
 const diasAte = s => { if (!s) return null;
@@ -929,10 +952,14 @@ const VISTAS = {
     const blocosRel = (relAtual && relAtual.blocos) || {};
     const feitas = {}; (k.caso_etapas||[]).forEach(e => { if (e.concluida_em) feitas[e.etapa] = e.concluida_em; });
 
-    const [{ data: emps }, { data: carts }] = await Promise.all([
+    const [{ data: emps }, { data: carts }, { data: naCarteira }] = await Promise.all([
       coord ? sb.from('empresas').select('id, nome').eq('contrato_id', k.contrato_id).eq('ativo',true).order('nome') : {data:[]},
-      coord ? sb.from('carteiras').select('id, nome').eq('contrato_id', k.contrato_id).eq('ativa',true).order('nome') : {data:[]}
+      coord ? sb.from('carteiras').select('id, nome').eq('contrato_id', k.contrato_id).eq('ativa',true).order('nome') : {data:[]},
+      (coord && k.carteira_id)
+        ? sb.from('carteira_membros').select('pessoas(id, nome_completo, telefone)').eq('carteira_id', k.carteira_id)
+        : {data:[]}
     ]);
+    const equipeDoCaso = (naCarteira || []).map(m => m.pessoas).filter(Boolean);
 
     let html = `<button class="back" data-acao="voltar">← Voltar</button>`
       + cab('Caso · ' + (k.empresas?.nome || 'Empresa a definir'), 'Relato ' + k.numero_relato, null)
@@ -1048,6 +1075,48 @@ const VISTAS = {
             ${jaTem ? '<span class="note">Mantendo a mesma carteira, só os outros campos mudam.</span>' : ''}
           </div>
         </form>
+      </div>`;
+    }
+
+    /* --- aviso por WhatsApp: o sistema escreve, a Anne envia --- */
+    if (coord && k.carteira_id && !['aprovado','cancelado'].includes(k.situacao)) {
+      const prazo = k.prazo_cliente ? dataBR(k.prazo_cliente) : 'a definir';
+      const linhas = [
+        'Relato ' + k.numero_relato + ' · ' + (k.empresas?.nome || 'empresa a definir')
+          + (k.unidade ? ' — ' + k.unidade : ''),
+        'Criticidade: ' + (k.criticidade || 'a avaliar'),
+        'Prazo do cliente: ' + prazo
+      ];
+      const corpo = primeiro => [
+        'Olá, ' + primeiro + '. Você recebeu uma apuração nova.',
+        '',
+        ...linhas,
+        '',
+        'Entre no sistema para aceitar e ver os detalhes:',
+        'https://av-consultoria.github.io/',
+        '',
+        'AV Consultoria em Integridade'
+      ].join('\n');
+
+      const comZap = equipeDoCaso.filter(x => soDigitos(x.telefone));
+      const semZap = equipeDoCaso.filter(x => !soDigitos(x.telefone));
+
+      html += `<div class="sec">
+        <div class="sech"><h3>Avisar no WhatsApp</h3><span class="note">o sistema escreve, você envia</span></div>
+        <div class="card">
+          <p class="apres" id="txt-zap">${esc(corpo(equipeDoCaso.length ? equipeDoCaso[0].nome_completo.split(' ')[0] : 'tudo bem'))}</p>
+          <div class="acoes" style="margin-top:14px">
+            ${comZap.map(x => `<a class="btn" target="_blank" rel="noopener"
+                 href="${esc(linkZap(x.telefone, corpo(x.nome_completo.split(' ')[0])))}"
+                 >Abrir conversa com ${esc(x.nome_completo.split(' ')[0])}</a>`).join('')}
+            <button class="btn ghost sm" data-acao="copiarZap">Copiar a mensagem</button>
+          </div>
+          ${semZap.length ? `<p class="sub" style="margin-top:11px">Sem telefone cadastrado:
+            ${esc(semZap.map(x => x.nome_completo.split(' ')[0]).join(', '))}. Cadastre na aba Equipe e o botão aparece.</p>` : ''}
+          ${!equipeDoCaso.length ? '<p class="sub" style="margin-top:11px">Ninguém está vinculado a esta carteira na aba Equipe.</p>' : ''}
+          <p class="sub" style="margin-top:11px">A mensagem leva só o número do relato, a empresa e o prazo.
+            Nada do conteúdo da denúncia vai por WhatsApp — isso fica dentro do sistema.</p>
+        </div>
       </div>`;
     }
 
@@ -1216,7 +1285,7 @@ const VISTAS = {
   /* ---------- equipe ---------- */
   async equipe(){
     const { data: pessoas, error: e1 } = await sb.from('pessoas')
-      .select('id, nome_completo, email, papel, ativo, auth_user_id').order('papel').order('nome_completo');
+      .select('id, nome_completo, email, papel, ativo, auth_user_id, telefone').order('papel').order('nome_completo');
     if (e1) return erroVista(e1);
     const { data: carts, error: e2 } = await sb.from('carteiras')
       .select('id, nome, cota_mensal, carteira_membros(pessoa_id)').order('nome');
@@ -1237,15 +1306,28 @@ const VISTAS = {
     return cab('Equipe', 'Pessoas e carteiras',
       `${pessoas.length} cadastradas, ${carts.length} carteiras. ${jaEntrou} já entraram no sistema pelo menos uma vez.`)
     + `<div class="sec tbl-wrap"><table>
-        <thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Carteira</th><th>Casos abertos</th><th>Primeiro acesso</th></tr></thead>
+        <thead><tr><th>Nome</th><th>E-mail</th><th>WhatsApp</th><th>Papel</th><th>Carteira</th><th>Casos abertos</th><th>Primeiro acesso</th></tr></thead>
         <tbody>${pessoas.map(p => `<tr>
           <td>${esc(p.nome_completo)}</td>
           <td class="sub" style="font-size:12px;color:var(--graphite)">${esc(p.email)}</td>
+          <td class="mono" style="white-space:nowrap">${soDigitos(p.telefone)
+            ? esc(telefoneBR(p.telefone))
+            : '<span class="pill warn">falta</span>'}</td>
           <td>${esc(papelRotulo(p.papel))}</td>
           <td>${esc((porPessoa[p.id]||[]).join(' · ') || '—')}</td>
           <td class="tnum">${p.papel === 'investigador' ? cargaDe(p.id) : '—'}</td>
           <td>${p.auth_user_id ? '<span class="pill ok"><i class="dot"></i>Feito</span>' : '<span class="pill flat">Pendente</span>'}</td>
         </tr>`).join('')}</tbody></table></div>
+      <div class="sec">
+        <div class="sech"><h3>Cadastrar o WhatsApp</h3>
+          <span class="note">é o número que recebe o aviso de caso novo</span></div>
+        <form class="card frm" id="f-telefone">
+          ${escolha('pessoa_id','Pessoa','', [['','Selecione…']].concat(pessoas.map(p => [p.id, p.nome_completo])))}
+          ${campo('telefone','WhatsApp com DDD','', 'tel')}
+          <div class="acoes wide"><button class="btn sm" type="submit">Salvar número</button>
+            <span class="note">Pode digitar como quiser: (11) 91234-5678 ou 11912345678.</span></div>
+        </form>
+      </div>
       <p class="selo">Quem não está nesta lista não entra no sistema, mesmo conseguindo um link de acesso. O cadastro é um ato deliberado da coordenação.</p>`;
   },
 
@@ -1574,6 +1656,20 @@ const FORMS = {
       await auditar('caso.ajustado', S.casoId, {});
       avisa('bom', 'Dados do caso salvos.');
     }
+    desenharVista();
+  },
+
+  async 'f-telefone'(form){
+    const f = new FormData(form); const v = n => (f.get(n)||'').toString().trim();
+    if (!v('pessoa_id')) { avisa('erro', 'Escolha a pessoa.'); return desenharVista(); }
+    const d = soDigitos(v('telefone'));
+    if (d && (d.length < 10 || d.length > 13)) {
+      avisa('erro', 'Número estranho. Use DDD mais o número, como 11912345678.');
+      return desenharVista();
+    }
+    const { error } = await sb.from('pessoas').update({ telefone: d || null }).eq('id', v('pessoa_id'));
+    if (error) { erroAcao(error); return desenharVista(); }
+    avisa('bom', d ? 'Número salvo.' : 'Número removido.');
     desenharVista();
   },
 
@@ -2217,6 +2313,11 @@ Object.assign(ACOES, {
     grupo.querySelectorAll('.opt').forEach(b => b.classList.remove('on'));
     if (!jaEstava) n.classList.add('on');
     await gravaResposta(q, { opcao: jaEstava ? null : o });
+  },
+
+  async copiarZap(){
+    const p = el('txt-zap');
+    await copiar(p ? p.textContent : '', marcaSalvo);
   },
 
   async copiarApresentacao(){
