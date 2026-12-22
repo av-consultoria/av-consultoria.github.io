@@ -284,7 +284,7 @@ textarea.qa[readonly]{background:var(--sink);color:var(--mute)}
 <script>
 const SUPABASE_URL = 'https://ikemgbfnntkocxqlrsom.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BIK5OTP1uvm9lEEzAniTyg_Hho9Gq3P';
-const VERSAO = 'v4.1 · 19/12/2026';
+const VERSAO = 'v4.2 · 21/12/2026';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -555,9 +555,48 @@ const prazoApertado = k => {
   const v = [diasAte(k.prazo_cliente), diasAte(k.prazo_interno)].filter(x => x !== null);
   return v.length ? Math.min(...v) <= 3 : false; };
 
-/* horas desde o direcionamento, para o alerta de aceite */
-const horasDesde = s => { if (!s) return null;
-  const d = new Date(s); return isNaN(d) ? null : (Date.now() - d) / 3600000; };
+/* ===================== dias úteis =====================
+   O alerta de caso parado contava hora corrida, então quem direcionava na
+   sexta via "2 dias" na segunda de manhã. Agora sábado, domingo e feriado
+   nacional não contam. Carnaval e Corpus Christi entram porque na prática
+   ninguém atende, e o alerta serve para avisar, não para assustar. */
+function pascoa(ano){
+  const a = ano % 19, b = Math.floor(ano/100), c = ano % 100;
+  const d = Math.floor(b/4), e = b % 4, f = Math.floor((b+8)/25);
+  const g = Math.floor((b-f+1)/3), h = (19*a+b-d-g+15) % 30;
+  const i = Math.floor(c/4), k = c % 4, l = (32+2*e+2*i-h-k) % 7;
+  const m = Math.floor((a+11*h+22*l)/451);
+  const mes = Math.floor((h+l-7*m+114)/31), dia = ((h+l-7*m+114) % 31) + 1;
+  return new Date(ano, mes-1, dia);
+}
+const _feriados = {};
+function feriadosDoAno(ano){
+  if (_feriados[ano]) return _feriados[ano];
+  const dias = new Set(['01-01','04-21','05-01','09-07','10-12','11-02','11-15','11-20','12-25']);
+  const pa = pascoa(ano);
+  const mais = d => { const x = new Date(pa); x.setDate(pa.getDate() + d);
+    return String(x.getMonth()+1).padStart(2,'0') + '-' + String(x.getDate()).padStart(2,'0'); };
+  [-48, -47, -2, 60].forEach(d => dias.add(mais(d)));   // carnaval, sexta-feira santa, corpus christi
+  return (_feriados[ano] = dias);
+}
+const ehUtil = d => {
+  const s = d.getDay();
+  if (s === 0 || s === 6) return false;
+  const chave = String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+  return !feriadosDoAno(d.getFullYear()).has(chave);
+};
+/* dias úteis cheios decorridos desde a data */
+function uteisDesde(iso){
+  if (!iso) return null;
+  const de = new Date(iso);
+  if (isNaN(de)) return null;
+  const a = new Date(de.getFullYear(), de.getMonth(), de.getDate());
+  const hoje = new Date(Date.now()); const b = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
+  if (b <= a) return 0;
+  let n = 0; const cur = new Date(a);
+  while (cur < b) { cur.setDate(cur.getDate() + 1); if (ehUtil(cur)) n++; }
+  return n;
+}
 
 /* ===================== campos ===================== */
 const campo = (nome, rotulo, valor, tipo='text', extra='') =>
@@ -573,6 +612,13 @@ const leitura = (rotulo, valor) =>
 
 const progresso = (feitos, total) =>
   `<span class="prog"><i><b style="width:${total ? Math.round(feitos/total*100) : 0}%"></b></i>${feitos}/${total}</span>`;
+
+/* Quantos relatos uma linha representa. "217 - 218" vale 2 no pacote do
+   contrato, mesmo sendo um caso só para quem apura. */
+const qtdRelatos = n => {
+  const partes = String(n || '').split(/[^0-9A-Za-zÀ-ÿ]+/).filter(Boolean);
+  return partes.length || 1;
+};
 
 /* ===================== números de relato ===================== */
 // Aceita "214", "217 - 218" (relatos agrupados), um por linha, com ou sem "#".
@@ -598,11 +644,14 @@ const VISTAS = {
 
     const n = f => casos.filter(f).length;
     const total = casos.length;
+    /* o contrato é vendido por relato, não por caso: a linha "217 - 218" gasta dois */
+    const relatosUsados = casos.reduce((t, x) => t + qtdRelatos(x.numero_relato), 0);
+    const agrupados = casos.filter(x => qtdRelatos(x.numero_relato) > 1).length;
     const html = cab('Contrato · ' + (c.nome||''), 'Painel do contrato',
-      `${c.volume_contratado||'—'} denúncias contratadas, cota de ${c.cota_mensal||'—'} por carteira ao mês.`)
+      `${c.volume_contratado||'—'} denúncias contratadas, cota de ${c.cota_mensal||'—'} por carteira ao mês. O contrato conta relatos: uma linha com dois números agrupados gasta dois.`)
     + `<div class="sec grid g4">
         <div class="kpi"><div class="n tnum">${c.volume_contratado ?? '—'}</div><div class="l">Contratadas</div><div class="d">Total do contrato</div></div>
-        <div class="kpi"><div class="n tnum">${total}</div><div class="l">No sistema</div><div class="d">Importadas até agora</div></div>
+        <div class="kpi"><div class="n tnum">${relatosUsados}</div><div class="l">No sistema</div><div class="d">${agrupados ? `${total} casos, ${agrupados} com relatos agrupados` : 'Importadas até agora'}</div></div>
         <div class="kpi"><div class="n tnum">${n(x=>x.situacao==='em_revisao')}</div><div class="l">Na fila de revisão</div><div class="d">Aguardando a coordenação</div></div>
         <div class="kpi"><div class="n tnum">${n(x=>x.situacao==='aprovado')}</div><div class="l">Aprovadas</div><div class="d">Prontas para entrega</div></div>
       </div>`;
@@ -636,26 +685,26 @@ const VISTAS = {
       <p class="sub" style="margin-top:11px">O investigador tentou e não conseguiu. Abra o caso e indique outro contato, ou registre que a diligência se esgotou.</p>
     </div>` : '';
 
-    const parados = casos.filter(x => x.situacao === 'direcionado' && (horasDesde(x.direcionado_em) || 0) >= 48)
+    const parados = casos.filter(x => x.situacao === 'direcionado' && (uteisDesde(x.direcionado_em) || 0) >= 2)
       .sort((a, b) => ordemRelato(a.numero_relato) - ordemRelato(b.numero_relato));
 
     const blocoParados = parados.length ? `<div class="sec">
-      <div class="sech"><h3>Direcionados há mais de 48 horas sem aceite</h3>
+      <div class="sech"><h3>Direcionados há mais de 2 dias úteis sem aceite</h3>
         <span class="note">${parados.length} caso(s) parado(s)</span></div>
       <div class="tbl-wrap"><table>
         <thead><tr><th>Relato</th><th>Carteira</th><th>Direcionado em</th><th>Parado há</th><th>Prazo do cliente</th></tr></thead>
         <tbody>${parados.map(x => {
-          const h = Math.floor(horasDesde(x.direcionado_em) || 0);
+          const u = uteisDesde(x.direcionado_em) || 0;
           return `<tr class="clicavel" data-acao="abrir" data-caso="${esc(x.id)}">
             <td class="rel">${esc(x.numero_relato)}</td>
             <td>${esc(nomeCarteira(x.carteira_id))}</td>
             <td class="tnum">${esc(horaBR(x.direcionado_em))}</td>
-            <td>${h >= 48 ? `<span class="pill crit"><i class="dot"></i>${Math.floor(h/24)} dia(s)</span>` : h + 'h'}</td>
+            <td><span class="pill ${u >= 4 ? 'crit' : 'warn'}">${u >= 4 ? '<i class="dot"></i>' : ''}${u} dia(s) útil(eis)</span></td>
             <td>${pillPrazo(x.prazo_cliente)}</td>
           </tr>`;
         }).join('')}</tbody>
       </table></div>
-      <p class="sub" style="margin-top:11px">Abra o caso para falar com quem está na carteira ou repassar a outra pessoa.</p>
+      <p class="sub" style="margin-top:11px">Sábado, domingo e feriado não contam. Abra o caso para falar com quem está na carteira ou repassar a outra pessoa.</p>
     </div>` : '';
 
     const blocoContrato = `<div class="sec">
@@ -692,7 +741,8 @@ const VISTAS = {
         <td class="tnum">${q('em_revisao')}</td>
         <td class="tnum">${q('devolvido')}</td>
         <td class="tnum">${q('aprovado')}</td>
-        <td>${progresso(ativos, k.cota_mensal||24)}</td>
+        <td>${k.cota_mensal ? progresso(ativos, k.cota_mensal)
+          : `<span class="tnum">${ativos}</span> <span class="sub">· sem cota</span>`}</td>
       </tr>`;
     }).join('');
 
@@ -1288,7 +1338,7 @@ const VISTAS = {
       .select('id, nome_completo, email, papel, ativo, auth_user_id, telefone').order('papel').order('nome_completo');
     if (e1) return erroVista(e1);
     const { data: carts, error: e2 } = await sb.from('carteiras')
-      .select('id, nome, cota_mensal, carteira_membros(pessoa_id)').order('nome');
+      .select('id, nome, cota_mensal, exclusiva_apos_aceite, carteira_membros(pessoa_id)').order('nome');
     if (e2) return erroVista(e2);
     const { data: casos } = await sb.from('casos').select('carteira_id, situacao').eq('contrato_id', S.contrato.id);
 
@@ -1326,6 +1376,37 @@ const VISTAS = {
           ${campo('telefone','WhatsApp com DDD','', 'tel')}
           <div class="acoes wide"><button class="btn sm" type="submit">Salvar número</button>
             <span class="note">Pode digitar como quiser: (11) 91234-5678 ou 11912345678.</span></div>
+        </form>
+      </div>
+      <div class="sec">
+        <div class="sech"><h3>Carteiras</h3><span class="note">cota do mês e divisão dentro da dupla</span></div>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>Carteira</th><th>Quem está nela</th><th>Cota mensal</th><th>Depois do aceite</th></tr></thead>
+          <tbody>${(carts||[]).map(k => {
+            const quem = (k.carteira_membros||[]).map(m => {
+              const p = pessoas.find(x => x.id === m.pessoa_id);
+              return p ? p.nome_completo.split(' ')[0] : null; }).filter(Boolean).join(', ');
+            return `<tr>
+              <td><b>${esc(k.nome)}</b></td>
+              <td class="sub">${esc(quem || '—')}</td>
+              <td class="tnum">${k.cota_mensal ? esc(k.cota_mensal) : '<span class="pill flat">sem limite</span>'}</td>
+              <td>${k.exclusiva_apos_aceite
+                ? '<span class="pill ok"><i class="dot"></i>só de quem aceitou</span>'
+                : '<span class="sub">a dupla continua vendo</span>'}</td>
+            </tr>`; }).join('')}</tbody>
+        </table></div>
+        <form class="card frm" id="f-carteira" style="margin-top:14px">
+          ${escolha('carteira_id','Carteira','', [['','Selecione…']].concat((carts||[]).map(k => [k.id, k.nome])))}
+          ${campo('cota_mensal','Cota mensal','', 'number', 'min="0"')}
+          <label class="field wide"><span>Depois do aceite</span>
+            <select name="exclusiva">
+              <option value="">A dupla continua vendo o caso</option>
+              <option value="1">Só quem aceitou continua vendo</option>
+            </select>
+            <span class="dica">Deixe a cota em branco para a carteira não ter limite.
+              A segunda opção serve para duas pessoas que não dividem a apuração: quem aceitar primeiro fica com o caso, e ele some da tela da outra.</span>
+          </label>
+          <div class="acoes wide"><button class="btn sm" type="submit">Salvar carteira</button></div>
         </form>
       </div>
       <p class="selo">Quem não está nesta lista não entra no sistema, mesmo conseguindo um link de acesso. O cadastro é um ato deliberado da coordenação.</p>`;
@@ -1656,6 +1737,20 @@ const FORMS = {
       await auditar('caso.ajustado', S.casoId, {});
       avisa('bom', 'Dados do caso salvos.');
     }
+    desenharVista();
+  },
+
+  async 'f-carteira'(form){
+    const f = new FormData(form); const v = n => (f.get(n)||'').toString().trim();
+    if (!v('carteira_id')) { avisa('erro', 'Escolha a carteira.'); return desenharVista(); }
+    const cota = v('cota_mensal') === '' ? null : parseInt(v('cota_mensal'), 10);
+    if (cota !== null && (isNaN(cota) || cota < 0)) { avisa('erro', 'Cota inválida.'); return desenharVista(); }
+    const { error } = await sb.from('carteiras').update({
+      cota_mensal: cota,
+      exclusiva_apos_aceite: v('exclusiva') === '1'
+    }).eq('id', v('carteira_id'));
+    if (error) { erroAcao(error); return desenharVista(); }
+    avisa('bom', cota === null ? 'Carteira salva, sem limite de cota.' : 'Carteira salva.');
     desenharVista();
   },
 
