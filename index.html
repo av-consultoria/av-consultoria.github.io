@@ -284,7 +284,7 @@ textarea.qa[readonly]{background:var(--sink);color:var(--mute)}
 <script>
 const SUPABASE_URL = 'https://ikemgbfnntkocxqlrsom.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BIK5OTP1uvm9lEEzAniTyg_Hho9Gq3P';
-const VERSAO = 'v4.2 · 21/12/2026';
+const VERSAO = 'v4.3 · 22/12/2026';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -2065,7 +2065,7 @@ function secaoEntrevistas(k, entrevistas, porEntrevista, podeEditar){
   }).join('');
 
   return `<div class="sec">
-    <div class="sech"><h3>Entrevistas</h3><span class="note">${entrevistas.length} registrada(s) · clique para abrir o roteiro</span></div>
+    <div class="sech"><h3>Entrevistas</h3><span class="note">${entrevistas.length} registrada(s) · clique para abrir o roteiro, corrigir o depoente ou remover</span></div>
     ${entrevistas.length ? `<div class="tbl-wrap"><table>
       <thead><tr><th>Código</th><th>Quem</th><th>Realizada</th><th>Consentimento</th><th>Transcrição</th><th>Roteiro</th><th>Vínculo</th></tr></thead>
       <tbody>${linhas}</tbody></table></div>`
@@ -2159,11 +2159,18 @@ VISTAS.entrevista = async function(){
         <span class="sub" id="salvou"></span>
       </div>`;
 
-  /* --- vínculo: decide o roteiro --- */
+  /* --- quem está sendo ouvido: papel, nome e vínculo, corrigíveis a qualquer hora --- */
   html += `<div class="sec">
-    <div class="sech"><h3>Quem está sendo ouvido</h3><span class="note">Muda o roteiro das perguntas</span></div>
-    <div class="card">
-      <div class="opts" style="gap:8px">
+    <div class="sech"><h3>Quem está sendo ouvido</h3><span class="note">dá para corrigir a qualquer momento</span></div>
+    <form class="card frm" id="f-depoente">
+      ${escolha('papel_depoente','Papel na apuração', e.papel_depoente, PAPEIS_DEPOENTE)}
+      ${campo('nome_depoente','Nome', e.nome_depoente)}
+      <div class="acoes wide"><button class="btn sm" type="submit">Salvar</button>
+        <span class="note">Errou o papel ou o nome na hora de cadastrar? Corrija aqui.</span></div>
+    </form>
+    <div class="card" style="margin-top:14px">
+      <div class="ctitle">Vínculo com a empresa</div>
+      <div class="opts" style="gap:8px;margin-top:10px">
         ${VINCULOS.map(([v,l]) => `<button type="button" class="opt ${vinculo===v?'on':''}"
           data-acao="vinculo" data-ent="${esc(e.id)}" data-v="${v}">${esc(l)}</button>`).join('')}
       </div>
@@ -2245,8 +2252,6 @@ VISTAS.entrevista = async function(){
   html += `<div class="sec">
     <div class="sech"><h3>Anexar a entrevista</h3><span class="note">Áudio e transcrição, na pasta do caso</span></div>
     <form class="card frm" id="f-dadosent">
-      ${escolha('papel_depoente','Papel', e.papel_depoente, PAPEIS_DEPOENTE)}
-      ${campo('nome_depoente','Nome do depoente', e.nome_depoente)}
       ${campo('realizada_em','Realizada em', (e.realizada_em||'').slice(0,10), 'date')}
       ${campo('duracao_min','Duração (min)', e.duracao_min, 'number', 'min="0"')}
       ${escolha('consentimento_gravado','Consentimento gravado', String(e.consentimento_gravado), [['false','Não'],['true','Sim']])}
@@ -2260,7 +2265,15 @@ VISTAS.entrevista = async function(){
     </form>
   </div>
   <div class="sec card">
-    <div class="acoes"><button class="btn ghost" data-acao="voltarCaso">Voltar ao caso</button></div>
+    <div class="ctitle">Remover esta entrevista</div>
+    <p class="sub" style="margin-top:8px;font-size:13px;color:var(--graphite)">
+      Para quem foi cadastrado por engano ou não vai mais ser ouvido. Apaga junto as respostas do roteiro e a transcrição que estiverem aqui. Não dá para desfazer.
+      Se a pessoa foi ouvida e o depoimento não serviu, prefira deixar registrado.</p>
+    <div class="acoes" style="margin-top:14px">
+      <button class="btn ghost sm" data-acao="apagarEntrevista" data-ent="${esc(e.id)}"
+        data-nome="${esc(e.nome_depoente || rotuloPapel(e.papel_depoente))}">Remover ${esc(e.codigo)}</button>
+      <button class="btn ghost" data-acao="voltarCaso">Voltar ao caso</button>
+    </div>
   </div>`;
   return html;
 };
@@ -2467,6 +2480,18 @@ Object.assign(ACOES, {
     desenharVista();
   },
 
+  async apagarEntrevista(n){
+    const id = n.dataset.ent, nome = n.dataset.nome || 'esta entrevista';
+    if (!confirm(`Remover a entrevista de ${nome} e as respostas que ela já tem? Não dá para desfazer.`)) return;
+    n.disabled = true; n.textContent = 'Removendo…';
+    await sb.from('respostas').delete().eq('entrevista_id', id);
+    const { error } = await sb.from('entrevistas').delete().eq('id', id);
+    if (error) { erroAcao(error); return desenharVista(); }
+    await auditar('entrevista.removida', S.casoId, { depoente: nome });
+    avisa('bom', `Entrevista de ${nome} removida.`);
+    ACOES.voltarCaso();
+  },
+
   async apagarContato(n){
     if (!confirm('Remover ' + n.dataset.nome + ' da lista de contatos?')) return;
     const { error } = await sb.from('contatos').delete().eq('id', n.dataset.c);
@@ -2575,12 +2600,21 @@ Object.assign(FORMS, {
     desenharVista();
   },
 
+  async 'f-depoente'(form){
+    const f = new FormData(form); const v = n => (f.get(n)||'').toString().trim();
+    const { error } = await sb.from('entrevistas').update({
+      papel_depoente: v('papel_depoente'),
+      nome_depoente: v('nome_depoente') || null
+    }).eq('id', S.entrevistaId);
+    if (error) { erroAcao(error); return desenharVista(); }
+    avisa('bom', 'Dados do depoente salvos.');
+    desenharVista();
+  },
+
   async 'f-dadosent'(form){
     const f = new FormData(form); const v = n => (f.get(n)||'').toString().trim();
     const conferida = v('transcricao_conferida') === 'true';
     const { error } = await sb.from('entrevistas').update({
-      papel_depoente: v('papel_depoente'),
-      nome_depoente: v('nome_depoente') || null,
       realizada_em: v('realizada_em') ? v('realizada_em') + 'T12:00:00Z' : null,
       duracao_min: parseInt(v('duracao_min') || '0', 10) || null,
       consentimento_gravado: v('consentimento_gravado') === 'true',
