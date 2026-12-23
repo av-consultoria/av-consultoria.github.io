@@ -284,7 +284,7 @@ textarea.qa[readonly]{background:var(--sink);color:var(--mute)}
 <script>
 const SUPABASE_URL = 'https://ikemgbfnntkocxqlrsom.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BIK5OTP1uvm9lEEzAniTyg_Hho9Gq3P';
-const VERSAO = 'v4.3 · 22/12/2026';
+const VERSAO = 'v4.4 · 23/12/2026';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -1002,11 +1002,18 @@ const VISTAS = {
     const blocosRel = (relAtual && relAtual.blocos) || {};
     const feitas = {}; (k.caso_etapas||[]).forEach(e => { if (e.concluida_em) feitas[e.etapa] = e.concluida_em; });
 
-    const [{ data: emps }, { data: carts }, { data: naCarteira }] = await Promise.all([
+    const [{ data: emps }, { data: carts }, { data: naCarteira }, { data: histEnc }] = await Promise.all([
       coord ? sb.from('empresas').select('id, nome').eq('contrato_id', k.contrato_id).eq('ativo',true).order('nome') : {data:[]},
       coord ? sb.from('carteiras').select('id, nome').eq('contrato_id', k.contrato_id).eq('ativa',true).order('nome') : {data:[]},
       (coord && k.carteira_id)
         ? sb.from('carteira_membros').select('pessoas(id, nome_completo, telefone)').eq('carteira_id', k.carteira_id)
+        : {data:[]},
+      /* o histórico de encerramento sai da auditoria, que já guarda quem e quando */
+      coord ? sb.from('auditoria')
+        .select('acao, email, criado_em, detalhe')
+        .eq('caso_id', k.id)
+        .in('acao', ['caso.aprovado','caso.reaberto_revisao','caso.reaberto_devolvido'])
+        .order('criado_em', { ascending: false })
         : {data:[]}
     ]);
     const equipeDoCaso = (naCarteira || []).map(m => m.pessoas).filter(Boolean);
@@ -1266,11 +1273,63 @@ const VISTAS = {
       </div>`;
     }
 
+    /* --- encerramento: o que foi decidido, por quem, e como voltar atrás --- */
+    const ROTULO_ACAO = {
+      'caso.aprovado': 'Encerrado',
+      'caso.reaberto_revisao': 'Reaberto para nova revisão',
+      'caso.reaberto_devolvido': 'Devolvido ao investigador após o encerramento'
+    };
+    const historico = (histEnc || []).map(h => `<li>
+        <b>${esc(ROTULO_ACAO[h.acao] || h.acao)}</b> · ${esc(horaBR(h.criado_em))} · ${esc(h.email || '—')}
+        ${(h.detalhe && h.detalhe.desfecho) ? `<div class="sub">Desfecho: ${esc(h.detalhe.desfecho)}</div>` : ''}
+        ${(h.detalhe && h.detalhe.motivo) ? `<div class="sub" style="white-space:pre-wrap">${esc(h.detalhe.motivo)}</div>` : ''}
+      </li>`).join('');
+
     if (k.situacao === 'aprovado' && k.desfecho) {
       html += `<div class="sec card">
         <div class="ctitle">Encerrado</div>
         <p class="sub" style="margin-top:8px"><b>${esc(k.desfecho)}</b> · ${horaBR(k.encerrado_em)}</p>
         <p class="sub" style="margin-top:8px;color:var(--graphite);font-size:13.5px;white-space:pre-wrap">${esc(k.desfecho_fundamentacao||'')}</p>
+      </div>`;
+
+      if (coord) html += `<div class="sec">
+        <div class="sech"><h3>Corrigir este encerramento</h3>
+          <span class="note">nada do que já existe é apagado</span></div>
+        <div class="card">
+          <p class="sub" style="font-size:13px;color:var(--graphite)">
+            Para quando o desfecho foi registrado por engano, ou quando o relatório precisa de ajuste antes de encerrar de verdade.
+            O desfecho atual, a fundamentação, a data e o responsável continuam no histórico abaixo.
+            Relatórios, entrevistas, contatos, etapas e anexos não são tocados.</p>
+          <label class="field wide" style="margin-top:12px"><span>Motivo</span>
+            <textarea id="motivo-encerramento" rows="3"
+              placeholder="Por que este encerramento está sendo revertido."></textarea>
+            <span class="dica">Obrigatório, com pelo menos 20 caracteres. Fica registrado no histórico, e o investigador lê o seu texto quando você devolve.</span>
+          </label>
+          <div class="acoes" style="margin-top:12px">
+            <button class="btn" data-acao="devolverAposEncerrar" data-caso="${esc(k.id)}">Devolver ao investigador</button>
+            <button class="btn ghost" data-acao="reabrirRevisao" data-caso="${esc(k.id)}">Reabrir para nova revisão</button>
+          </div>
+          <p class="sub" style="margin-top:12px;font-size:12.5px">
+            <b>Devolver ao investigador</b> leva o caso para <b>Devolvido</b>: volta para a carteira de quem apurou, com o seu motivo na tela dele, para corrigir o relatório e reenviar.<br>
+            <b>Reabrir para nova revisão</b> leva o caso para <b>Em revisão</b>: volta para a sua fila, com o desfecho e a fundamentação atuais já preenchidos, para você corrigir e encerrar de novo.</p>
+        </div>
+      </div>`;
+    }
+
+    /* o encerramento revertido continua à vista enquanto o caso anda de novo */
+    if (coord && k.desfecho && ['em_revisao','devolvido'].includes(k.situacao) && historico) {
+      html += `<div class="sec card">
+        <div class="ctitle">Encerramento anterior</div>
+        <p class="sub" style="margin-top:8px"><b>${esc(k.desfecho)}</b> · ${horaBR(k.encerrado_em)}</p>
+        <p class="sub" style="margin-top:8px;color:var(--graphite);font-size:13.5px;white-space:pre-wrap">${esc(k.desfecho_fundamentacao||'')}</p>
+        <p class="sub" style="margin-top:11px">Este desfecho foi revertido e continua registrado. Ele é substituído quando você encerrar o caso de novo.</p>
+      </div>`;
+    }
+
+    if (coord && historico) {
+      html += `<div class="sec card">
+        <div class="ctitle">Histórico do encerramento</div>
+        <ul class="hist" style="margin-top:10px">${historico}</ul>
       </div>`;
     }
     if (!coord && ['em_apuracao','devolvido'].includes(k.situacao)) {
@@ -2517,6 +2576,43 @@ Object.assign(ACOES, {
     await auditar('caso.aprovado', n.dataset.caso, { desfecho: d });
     avisa('bom', 'Caso aprovado e encerrado. Ele sai da fila de revisão.');
     ACOES.voltar();
+  },
+
+  /* As duas saídas de um caso já encerrado. Nenhuma apaga o desfecho, a
+     fundamentação ou a data: o encerramento vira histórico e a auditoria
+     registra quem reverteu, quando e por quê. */
+  async devolverAposEncerrar(n){
+    const t = el('motivo-encerramento');
+    const f = t ? t.value.trim() : '';
+    if (f.length < 20) { avisa('erro', 'Escreva o motivo — pelo menos 20 caracteres. O investigador lê esse texto.'); return desenharVista(); }
+    if (!confirm('Devolver este caso ao investigador? Ele sai de Aprovado e passa a Devolvido, voltando para a carteira de quem apurou. O desfecho atual continua registrado no histórico.')) return;
+    n.disabled = true; n.textContent = 'Devolvendo…';
+    const { error } = await sb.from('casos').update({
+      situacao: 'devolvido', etapa: 'relatorio_preliminar'
+    }).eq('id', n.dataset.caso);
+    if (error) { erroAcao(error); return desenharVista(); }
+    /* reaproveita o canal por onde o investigador já lê o que a coordenação pediu */
+    await sb.from('caso_preparacao').upsert({
+      caso_id: n.dataset.caso, observacao_revisao: f
+    }, { onConflict: 'caso_id' });
+    await auditar('caso.reaberto_devolvido', n.dataset.caso, { motivo: f.slice(0, 400) });
+    avisa('bom', 'Caso devolvido ao investigador. A situação agora é Devolvido, e o encerramento anterior ficou no histórico.');
+    desenharVista();
+  },
+
+  async reabrirRevisao(n){
+    const t = el('motivo-encerramento');
+    const f = t ? t.value.trim() : '';
+    if (f.length < 20) { avisa('erro', 'Escreva o motivo — pelo menos 20 caracteres. Ele fica no histórico do caso.'); return desenharVista(); }
+    if (!confirm('Reabrir este caso para nova revisão? Ele sai de Aprovado e passa a Em revisão, voltando para a sua fila. O desfecho atual continua registrado no histórico.')) return;
+    n.disabled = true; n.textContent = 'Reabrindo…';
+    const { error } = await sb.from('casos').update({
+      situacao: 'em_revisao', etapa: 'revisao'
+    }).eq('id', n.dataset.caso);
+    if (error) { erroAcao(error); return desenharVista(); }
+    await auditar('caso.reaberto_revisao', n.dataset.caso, { motivo: f.slice(0, 400) });
+    avisa('bom', 'Caso reaberto. A situação agora é Em revisão, e ele voltou para a fila de revisão.');
+    desenharVista();
   },
 
   async devolverCaso(n){
