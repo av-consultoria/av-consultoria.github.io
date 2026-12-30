@@ -286,7 +286,7 @@ textarea.qa[readonly]{background:var(--sink);color:var(--mute)}
 <script>
 const SUPABASE_URL = 'https://ikemgbfnntkocxqlrsom.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BIK5OTP1uvm9lEEzAniTyg_Hho9Gq3P';
-const VERSAO = 'v4.5 · 30/12/2026';
+const VERSAO = 'v4.6 · 30/12/2026';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -1145,6 +1145,12 @@ const VISTAS = {
 
     const coord = veTudo();
     const p = prep(k);
+    /* as duas pontas de um desmembramento, para a pessoa saber de onde veio e o que saiu */
+    const origem = k.desmembrado_de
+      ? (await sb.from('casos').select('id, numero_relato').eq('id', k.desmembrado_de).maybeSingle()).data
+      : null;
+    const saidosDaqui = (await sb.from('casos')
+      .select('id, numero_relato, situacao').eq('desmembrado_de', k.id)).data || [];
     const entrevistas = await carregarEntrevistas(k.id);
     const contatos = await carregarContatos(k.id);
     const porEnt = await carregarRespostas(entrevistas.map(x => x.id));
@@ -1488,6 +1494,45 @@ const VISTAS = {
       html += secaoPacote(k, entrevistas, porEnt, blocosRel);
     }
 
+    /* --- de onde veio e o que saiu daqui --- */
+    if (origem || saidosDaqui.length) {
+      html += `<div class="sec card">
+        <div class="ctitle">Desmembramento</div>
+        ${origem ? `<p class="sub" style="margin-top:8px;font-size:13.5px;color:var(--graphite)">
+          Este caso foi separado do grupo
+          <a href="#" data-acao="abrir" data-caso="${esc(origem.id)}"><b>${esc(origem.numero_relato)}</b></a>.</p>` : ''}
+        ${saidosDaqui.length ? `<p class="sub" style="margin-top:8px;font-size:13.5px;color:var(--graphite)">
+          Deste caso ${saidosDaqui.length > 1 ? 'foram separados os relatos' : 'foi separado o relato'}
+          ${saidosDaqui.map(x => `<a href="#" data-acao="abrir" data-caso="${esc(x.id)}"><b>${esc(x.numero_relato)}</b></a>`).join(', ')}.</p>` : ''}
+      </div>`;
+    }
+
+    /* --- desmembrar: um relato do grupo segue sozinho --- */
+    if (coord && qtdRelatos(k.numero_relato) > 1 && !['cancelado','aprovado'].includes(k.situacao)) {
+      const partes = String(k.numero_relato).split(/[^0-9A-Za-zÀ-ÿ]+/).filter(Boolean);
+      html += `<div class="sec card">
+        <div class="ctitle">Desmembrar um relato deste grupo</div>
+        <p class="sub" style="margin-top:8px;font-size:13px;color:var(--graphite)">
+          Para quando o canal agrupou relatos que precisam seguir separados — um deles depende de outras áreas,
+          ou é de natureza diferente dos demais. O relato escolhido vira um caso próprio, volta para a
+          distribuição e pode ser direcionado a outro investigador. Os demais seguem neste caso, sem interrupção.
+          O saldo do contrato não muda: a soma continua ${partes.length}.</p>
+        <div class="frm" style="margin-top:12px">
+          <label class="field"><span>Relato a separar</span>
+            <select id="relato-desmembrar">
+              ${partes.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('')}
+            </select></label>
+          <label class="field wide"><span>Motivo</span>
+            <textarea id="motivo-desmembrar" rows="3" data-rascunho="desmembrar"
+              placeholder="Por que este relato precisa seguir apartado.">${esc(S.rascunho.desmembrar || '')}</textarea></label>
+        </div>
+        <div class="acoes" style="margin-top:12px">
+          <button class="btn" data-acao="desmembrarCaso" data-caso="${esc(k.id)}">Separar este relato</button>
+          <span class="note">Fica registrado quem separou, quando e por quê.</span>
+        </div>
+      </div>`;
+    }
+
     /* --- cancelar: o caso real que não vai seguir --- */
     if (coord && !['cancelado','aprovado'].includes(k.situacao)) {
       html += `<div class="sec card">
@@ -1768,6 +1813,71 @@ const ACOES = {
     await auditar('caso.recusado', id, { motivo });
     avisa('bom', 'Caso devolvido à coordenação com o seu motivo.');
     ACOES.voltar();
+  },
+
+  /* Separa um relato de um caso agrupado. O relato escolhido vira um caso
+     novo, na recepção, sem carteira, guardando de onde veio. Os demais ficam
+     no caso de origem. A soma de relatos do contrato não muda. */
+  async desmembrarCaso(n){
+    const sel = el('relato-desmembrar'), t = el('motivo-desmembrar');
+    const alvo = sel ? sel.value : '', motivo = t ? t.value.trim() : '';
+    if (!alvo) { avisa('erro', 'Escolha qual relato vai seguir separado.'); return desenharVista(); }
+    if (motivo.length < 15) { avisa('erro', 'Escreva o motivo — pelo menos 15 caracteres. Fica no histórico dos dois casos.'); return desenharVista(); }
+
+    const id = n.dataset.caso;
+    const { data: k, error: e0 } = await sb.from('casos').select('*').eq('id', id).maybeSingle();
+    if (e0 || !k) { erroAcao(e0 || { message: 'Caso não encontrado.' }); return desenharVista(); }
+
+    const partes = String(k.numero_relato).split(/[^0-9A-Za-zÀ-ÿ]+/).filter(Boolean);
+    const restam = partes.filter(x => x !== alvo);
+    if (!restam.length) { avisa('erro', 'Não dá para separar o único relato do caso.'); return desenharVista(); }
+
+    const { data: jaTem } = await sb.from('casos')
+      .select('id').eq('contrato_id', k.contrato_id).eq('numero_relato', alvo).limit(1);
+    if (jaTem && jaTem.length) {
+      avisa('erro', `O relato ${alvo} já existe como caso próprio no contrato.`);
+      return desenharVista();
+    }
+
+    if (!confirm(`Separar o relato ${alvo} do grupo?\n\n`
+      + `Ele vira um caso próprio, volta para a distribuição e pode ir para outro investigador.\n`
+      + `Este caso fica com ${restam.join(' - ')} e segue onde está.`)) return;
+
+    n.disabled = true; n.textContent = 'Separando…';
+
+    /* o novo caso nasce com os mesmos dados do grupo, mas sem carteira e sem aceite */
+    const { data: criado, error: e1 } = await sb.from('casos').insert({
+      contrato_id: k.contrato_id, empresa_id: k.empresa_id,
+      numero_relato: alvo, criticidade: k.criticidade,
+      unidade: k.unidade, area: k.area, categoria: k.categoria,
+      recebido_em: k.recebido_em, prazo_cliente: k.prazo_cliente,
+      situacao: 'importado', etapa: 'recepcao',
+      desmembrado_de: k.id
+    }).select('id, numero_relato').maybeSingle();
+    if (e1 || !criado) { erroAcao(e1 || { message: 'Não foi possível criar o caso separado.' }); return desenharVista(); }
+
+    await sb.from('caso_preparacao').insert({ caso_id: criado.id });
+    await sb.from('caso_etapas').insert({
+      caso_id: criado.id, etapa: 'recepcao',
+      concluida_em: new Date().toISOString(), concluida_por: S.pessoa.id
+    });
+
+    /* só agora o caso de origem perde o número, para não ficar nenhum relato órfão */
+    const { error: e2 } = await sb.from('casos')
+      .update({ numero_relato: restam.join(' - ') }).eq('id', k.id);
+    if (e2) {
+      await sb.from('casos').delete().eq('id', criado.id);
+      erroAcao(e2); return desenharVista();
+    }
+
+    await auditar('caso.desmembrado', k.id,
+      { relato_separado: alvo, ficou_com: restam.join(' - '), de: k.numero_relato, motivo });
+    await auditar('caso.criado_por_desmembramento', criado.id,
+      { relato: alvo, origem: k.numero_relato, motivo });
+
+    S.rascunho = {};
+    avisa('bom', `Relato ${alvo} separado. Ele está na distribuição, esperando direcionamento.`);
+    desenharVista();
   },
 
   async cancelarCaso(n){
