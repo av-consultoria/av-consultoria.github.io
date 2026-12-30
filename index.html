@@ -657,9 +657,12 @@ const progresso = (feitos, total) =>
 
 /* Quantos relatos uma linha representa. "217 - 218" vale 2 no pacote do
    contrato, mesmo sendo um caso só para quem apura. */
+/* Quantos relatos uma linha representa. Vale o bloco que é número:
+   "16884-17753" são dois relatos, mas "MARVEL-52" e "NA-34" são um só —
+   ali o hífen separa a letra do número, não um relato do outro. */
 const qtdRelatos = n => {
-  const partes = String(n || '').split(/[^0-9A-Za-zÀ-ÿ]+/).filter(Boolean);
-  return partes.length || 1;
+  const numeros = String(n || '').split(/[^0-9A-Za-zÀ-ÿ]+/).filter(x => /^[0-9]+$/.test(x));
+  return numeros.length || 1;
 };
 
 /* ===================== números de relato ===================== */
@@ -684,18 +687,26 @@ const VISTAS = {
       .eq('contrato_id', c.id);
     if (error) return erroVista(error);
 
+    /* O contrato é vendido por relato, não por linha: "217 - 218" gasta dois.
+       Todos os números deste painel contam relatos, para fechar com o canal;
+       o número de casos vai embaixo, porque é o que se vê nas listas. */
     const n = f => casos.filter(f).length;
+    const rel = f => casos.filter(f).reduce((t, x) => t + qtdRelatos(x.numero_relato), 0);
+    const comCasos = (f, extra) => {
+      const c = n(f), r = rel(f);
+      const base = c === r ? `${c} caso(s)` : `${c} caso(s), ${r - c} relato(s) a mais`;
+      return extra ? base + ' · ' + extra : base;
+    };
     const total = casos.length;
-    /* o contrato é vendido por relato, não por caso: a linha "217 - 218" gasta dois */
-    const relatosUsados = casos.reduce((t, x) => t + qtdRelatos(x.numero_relato), 0);
+    const relatosUsados = rel(() => true);
     const agrupados = casos.filter(x => qtdRelatos(x.numero_relato) > 1).length;
     const html = cab('Contrato · ' + (c.nome||''), 'Painel do contrato',
-      `${c.volume_contratado||'—'} denúncias contratadas, cota de ${c.cota_mensal||'—'} por carteira ao mês. O contrato conta relatos: uma linha com dois números agrupados gasta dois.`)
+      `${c.volume_contratado||'—'} denúncias contratadas, cota de ${c.cota_mensal||'—'} por carteira ao mês. Todos os números abaixo contam relatos, para fechar com o canal: uma linha com dois números agrupados vale dois, e o número de casos vai embaixo de cada cartão.`)
     + `<div class="sec grid g4">
         <div class="kpi"><div class="n tnum">${c.volume_contratado ?? '—'}</div><div class="l">Contratadas</div><div class="d">Total do contrato</div></div>
-        <div class="kpi"><div class="n tnum">${relatosUsados}</div><div class="l">No sistema</div><div class="d">${agrupados ? `${total} casos, ${agrupados} com relatos agrupados` : 'Importadas até agora'}</div></div>
-        <div class="kpi"><div class="n tnum">${n(x=>x.situacao==='em_revisao')}</div><div class="l">Na fila de revisão</div><div class="d">Aguardando a coordenação</div></div>
-        <div class="kpi"><div class="n tnum">${n(x=>x.situacao==='aprovado')}</div><div class="l">Aprovadas</div><div class="d">Prontas para entrega</div></div>
+        <div class="kpi"><div class="n tnum">${relatosUsados}</div><div class="l">No sistema</div><div class="d">${total} casos${agrupados ? `, ${agrupados} com relatos agrupados` : ''}</div></div>
+        <div class="kpi"><div class="n tnum">${rel(x=>x.situacao==='em_revisao')}</div><div class="l">Na fila de revisão</div><div class="d">${esc(comCasos(x=>x.situacao==='em_revisao','aguardando a coordenação'))}</div></div>
+        <div class="kpi"><div class="n tnum">${rel(x=>x.situacao==='aprovado')}</div><div class="l">Aprovadas</div><div class="d">${esc(comCasos(x=>x.situacao==='aprovado','prontas para entrega'))}</div></div>
       </div>`;
 
     const { data: carts } = await sb.from('carteiras')
@@ -774,8 +785,10 @@ const VISTAS = {
       const meus = casos.filter(x => x.carteira_id === k.id);
       const pessoas = (k.carteira_membros||[]).map(m => m.pessoas?.nome_completo).filter(Boolean)
         .map(nm => nm.split(' ')[0]).join(' · ');
-      const q = s => meus.filter(x => x.situacao === s).length;
-      const ativos = meus.filter(x => !['aprovado','cancelado'].includes(x.situacao)).length;
+      const q = s => meus.filter(x => x.situacao === s)
+        .reduce((t, x) => t + qtdRelatos(x.numero_relato), 0);
+      const ativos = meus.filter(x => !['aprovado','cancelado'].includes(x.situacao))
+        .reduce((t, x) => t + qtdRelatos(x.numero_relato), 0);
       const apertados = meus.filter(x => !['aprovado','cancelado'].includes(x.situacao) && prazoApertado(x)).length;
       return `<tr class="clicavel" data-acao="verCasos" data-cart="${esc(k.id)}" data-sit="ativos">
         <td><b>${esc(k.nome)}</b><div class="sub">${esc(pessoas||'sem pessoa vinculada')}${apertados ? ' · ' + apertados + ' com prazo curto' : ''}</div></td>
@@ -790,13 +803,13 @@ const VISTAS = {
     }).join('');
 
     return html + blocoParados + blocoAlertas + `<div class="sec grid g4">
-        <div class="kpi clicavel" data-acao="verCasos" data-sit="importado"><div class="n tnum">${n(x=>x.situacao==='importado')}</div><div class="l">A distribuir</div><div class="d">abrir a lista</div></div>
-        <div class="kpi clicavel" data-acao="verCasos" data-sit="direcionado"><div class="n tnum">${n(x=>x.situacao==='direcionado')}</div><div class="l">Aguardando aceite</div><div class="d">abrir a lista</div></div>
-        <div class="kpi clicavel" data-acao="verCasos" data-sit="em_apuracao"><div class="n tnum">${n(x=>x.situacao==='em_apuracao')}</div><div class="l">Em apuração</div><div class="d">abrir a lista</div></div>
-        <div class="kpi clicavel" data-acao="verCasos" data-sit="devolvido"><div class="n tnum">${n(x=>x.situacao==='devolvido')}</div><div class="l">Devolvidos</div><div class="d">abrir a lista</div></div>
+        <div class="kpi clicavel" data-acao="verCasos" data-sit="importado"><div class="n tnum">${rel(x=>x.situacao==='importado')}</div><div class="l">A distribuir</div><div class="d">${esc(comCasos(x=>x.situacao==='importado','abrir a lista'))}</div></div>
+        <div class="kpi clicavel" data-acao="verCasos" data-sit="direcionado"><div class="n tnum">${rel(x=>x.situacao==='direcionado')}</div><div class="l">Aguardando aceite</div><div class="d">${esc(comCasos(x=>x.situacao==='direcionado','abrir a lista'))}</div></div>
+        <div class="kpi clicavel" data-acao="verCasos" data-sit="em_apuracao"><div class="n tnum">${rel(x=>x.situacao==='em_apuracao')}</div><div class="l">Em apuração</div><div class="d">${esc(comCasos(x=>x.situacao==='em_apuracao','abrir a lista'))}</div></div>
+        <div class="kpi clicavel" data-acao="verCasos" data-sit="devolvido"><div class="n tnum">${rel(x=>x.situacao==='devolvido')}</div><div class="l">Devolvidos</div><div class="d">${esc(comCasos(x=>x.situacao==='devolvido','abrir a lista'))}</div></div>
       </div>
       <div class="sec">
-        <div class="sech"><h3>Por carteira</h3><span class="note">Em que etapa está cada frente de trabalho</span></div>
+        <div class="sech"><h3>Por carteira</h3><span class="note">Em relatos, como o resto do painel</span></div>
         <div class="tbl-wrap"><table>
           <thead><tr><th>Carteira</th><th>Aguardando aceite</th><th>Em apuração</th><th>Em revisão</th><th>Devolvidos</th><th>Aprovados</th><th>Carga do mês</th></tr></thead>
           <tbody>${linhas}</tbody>
@@ -1438,7 +1451,7 @@ const VISTAS = {
               <select id="desfecho">
                 ${[['','Escolha…'],['Procedente','Procedente'],['Improcedente','Improcedente'],
                    ['Inconclusivo','Inconclusivo'],['Insuficiência de dados','Insuficiência de dados'],
-                   ['Perda do objeto','Perda do objeto']]
+                   ['Perda do objeto','Perda do objeto'],['Inaplicável ao canal','Inaplicável ao canal']]
                   .map(([v,l]) => `<option value="${esc(v)}"${v===(k.desfecho||'')?' selected':''}>${esc(l)}</option>`).join('')}
               </select></label>
             <label class="field wide"><span>Fundamentação</span>
