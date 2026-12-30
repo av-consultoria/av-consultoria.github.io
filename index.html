@@ -286,7 +286,7 @@ textarea.qa[readonly]{background:var(--sink);color:var(--mute)}
 <script>
 const SUPABASE_URL = 'https://ikemgbfnntkocxqlrsom.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BIK5OTP1uvm9lEEzAniTyg_Hho9Gq3P';
-const VERSAO = 'v4.6 · 30/12/2026';
+const VERSAO = 'v4.7 · 30/12/2026';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -579,6 +579,7 @@ function relatorioFinanceiro(c, mes, linhas, valor, totalCasos, totalValor){
   L.push('TOTAL DO MÊS: ' + totalCasos + ' caso(s)  ·  ' + BRL(totalValor));
   L.push('');
   L.push('Um relato agrupado, com dois números na mesma linha, é um caso só.');
+  L.push('Relatos correlatos, desmembrados de um grupo, valem um pagamento só.');
   L.push('Conta a data em que a coordenação aprovou e encerrou o caso.');
   return L.join('\n');
 }
@@ -943,7 +944,7 @@ const VISTAS = {
 
     const [{ data: casos, error }, { data: pessoas }] = await Promise.all([
       sb.from('casos')
-        .select('id, numero_relato, desfecho, encerrado_em, aceito_por, empresa_id, empresas(nome)')
+        .select('id, numero_relato, desfecho, encerrado_em, aceito_por, desmembrado_de, empresa_id, empresas(nome)')
         .eq('contrato_id', c.id).eq('situacao', 'aprovado'),
       sb.from('pessoas').select('id, nome_completo, email, papel').eq('ativo', true)
     ]);
@@ -952,18 +953,24 @@ const VISTAS = {
     const nome = id => (pessoas || []).find(p => p.id === id);
     const doMes = (casos || []).filter(x => dentroDoMes(x.encerrado_em, mes))
       .sort((a, b) => String(a.encerrado_em).localeCompare(String(b.encerrado_em)));
-    const semDono = doMes.filter(x => !x.aceito_por);
+
+    /* Relatos correlatos valem um pagamento só: o caso que saiu de um
+       desmembramento não gera pagamento novo, porque o pagamento é do grupo
+       de onde ele veio. Ele continua aparecendo na lista, marcado. */
+    const pagos = doMes.filter(x => !x.desmembrado_de);
+    const correlatos = doMes.filter(x => x.desmembrado_de);
+    const semDono = pagos.filter(x => !x.aceito_por);
 
     /* agrupa por quem aceitou */
     const porPessoa = {};
-    doMes.forEach(x => {
+    pagos.forEach(x => {
       const k = x.aceito_por || 'sem';
       (porPessoa[k] = porPessoa[k] || []).push(x);
     });
     const linhas = Object.keys(porPessoa)
       .map(id => ({ id, p: nome(id), casos: porPessoa[id] }))
       .sort((a, b) => (a.p?.nome_completo || 'zzz').localeCompare(b.p?.nome_completo || 'zzz'));
-    const totalCasos = doMes.length;
+    const totalCasos = pagos.length;
     const totalValor = totalCasos * valor;
 
     /* últimos seis meses como opções, mais o mês escolhido se for outro */
@@ -989,11 +996,12 @@ const VISTAS = {
     if (!valor) return html + `<div class="sec">${vazio('Falta dizer quanto vale um caso',
       'No painel do contrato, em Ajustes do contrato, preencha o valor pago por caso concluído.')}</div>`;
 
-    if (!totalCasos) return html + `<div class="sec">${vazio('Nenhum caso concluído em ' + mesExtenso(mes),
+    if (!totalCasos) return html + `<div class="sec">${vazio('Nenhum caso a pagar em ' + mesExtenso(mes),
       'Assim que a coordenação aprovar e encerrar um caso, ele aparece aqui.')}</div>`;
 
     return html + `<div class="sec grid g4">
-        <div class="kpi"><div class="n tnum">${totalCasos}</div><div class="l">Casos concluídos</div><div class="d">${esc(mesExtenso(mes))}</div></div>
+        <div class="kpi"><div class="n tnum">${totalCasos}</div><div class="l">Casos a pagar</div><div class="d">${
+          correlatos.length ? `${doMes.length} concluídos, ${correlatos.length} correlato(s)` : esc(mesExtenso(mes))}</div></div>
         <div class="kpi"><div class="n tnum">${esc(BRL(valor))}</div><div class="l">Por caso</div><div class="d">definido no contrato</div></div>
         <div class="kpi"><div class="n tnum">${esc(BRL(totalValor))}</div><div class="l">Total do mês</div><div class="d">a pagar</div></div>
         <div class="kpi"><div class="n tnum">${linhas.length}</div><div class="l">Investigadores</div><div class="d">com caso concluído</div></div>
@@ -1016,6 +1024,10 @@ const VISTAS = {
         ${semDono.length ? `<p class="sub" style="margin-top:11px">
           ${semDono.length} caso(s) encerrado(s) sem registro de quem aceitou: ${esc(semDono.map(x=>x.numero_relato).join(', '))}.
           Eles entram no total do contrato, mas não em nenhuma nota.</p>` : ''}
+        ${correlatos.length ? `<p class="sub" style="margin-top:11px">
+          ${esc(correlatos.map(x=>x.numero_relato).join(', '))} ${correlatos.length > 1 ? 'são relatos correlatos' : 'é relato correlato'},
+          desmembrado(s) de um grupo já contabilizado. Relatos correlatos valem um pagamento só,
+          então ${correlatos.length > 1 ? 'eles não geram' : 'ele não gera'} pagamento novo.</p>` : ''}
       </div>
       <div class="sec">
         <div class="sech"><h3>Relatório para as notas fiscais</h3>
@@ -1029,7 +1041,7 @@ const VISTAS = {
         </div>
       </div>
       <div class="sec">
-        <div class="sech"><h3>Casos concluídos no mês</h3><span class="note">${totalCasos} caso(s)</span></div>
+        <div class="sech"><h3>Casos concluídos no mês</h3><span class="note">${doMes.length} caso(s)</span></div>
         <div class="tbl-wrap"><table>
           <thead><tr><th>Relato</th><th>Empresa</th><th>Desfecho</th><th>Encerrado em</th><th>Investigador</th><th>Valor</th></tr></thead>
           <tbody>${doMes.map(x => `<tr class="clicavel" data-acao="abrir" data-caso="${esc(x.id)}">
@@ -1038,7 +1050,7 @@ const VISTAS = {
             <td class="sub">${esc(x.desfecho || '—')}</td>
             <td class="tnum">${esc(dataBR(x.encerrado_em))}</td>
             <td>${esc(nome(x.aceito_por)?.nome_completo || '—')}</td>
-            <td class="tnum">${esc(BRL(valor))}</td>
+            <td class="tnum">${x.desmembrado_de ? '<span class="sub">correlato</span>' : esc(BRL(valor))}</td>
           </tr>`).join('')}</tbody>
         </table></div>
         <p class="sub" style="margin-top:11px">Um relato agrupado, com dois números na mesma linha, é um caso só e vale um pagamento.</p>
@@ -1514,9 +1526,9 @@ const VISTAS = {
         <div class="ctitle">Desmembrar um relato deste grupo</div>
         <p class="sub" style="margin-top:8px;font-size:13px;color:var(--graphite)">
           Para quando o canal agrupou relatos que precisam seguir separados — um deles depende de outras áreas,
-          ou é de natureza diferente dos demais. O relato escolhido vira um caso próprio, volta para a
-          distribuição e pode ser direcionado a outro investigador. Os demais seguem neste caso, sem interrupção.
-          O saldo do contrato não muda: a soma continua ${partes.length}.</p>
+          ou é de natureza diferente dos demais. O relato escolhido vira um caso próprio e continua com o mesmo
+          investigador, no mesmo ponto, mas deixa de prender os demais: a entrega parcial fica livre.
+          Como são correlatos, o separado <b>não gera pagamento novo</b> — o grupo todo vale um pagamento só.</p>
         <div class="frm" style="margin-top:12px">
           <label class="field"><span>Relato a separar</span>
             <select id="relato-desmembrar">
@@ -1840,8 +1852,10 @@ const ACOES = {
     }
 
     if (!confirm(`Separar o relato ${alvo} do grupo?\n\n`
-      + `Ele vira um caso próprio, volta para a distribuição e pode ir para outro investigador.\n`
-      + `Este caso fica com ${restam.join(' - ')} e segue onde está.`)) return;
+      + `Ele vira um caso próprio e continua com o mesmo investigador, no mesmo ponto da apuração, `
+      + `mas deixa de prender os outros: a entrega parcial fica livre.\n`
+      + `Este caso fica com ${restam.join(' - ')}.\n\n`
+      + `Relatos correlatos valem um pagamento só, então o separado não gera pagamento novo.`)) return;
 
     n.disabled = true; n.textContent = 'Separando…';
 
@@ -1851,16 +1865,15 @@ const ACOES = {
       numero_relato: alvo, criticidade: k.criticidade,
       unidade: k.unidade, area: k.area, categoria: k.categoria,
       recebido_em: k.recebido_em, prazo_cliente: k.prazo_cliente,
-      situacao: 'importado', etapa: 'recepcao',
+      /* continua no painel de quem já estava investigando, no mesmo ponto:
+         o que muda é que ele agora anda sozinho, sem prender os outros */
+      carteira_id: k.carteira_id, aceito_por: k.aceito_por, aceito_em: k.aceito_em,
+      situacao: k.situacao, etapa: k.etapa,
       desmembrado_de: k.id
     }).select('id, numero_relato').maybeSingle();
     if (e1 || !criado) { erroAcao(e1 || { message: 'Não foi possível criar o caso separado.' }); return desenharVista(); }
 
     await sb.from('caso_preparacao').insert({ caso_id: criado.id });
-    await sb.from('caso_etapas').insert({
-      caso_id: criado.id, etapa: 'recepcao',
-      concluida_em: new Date().toISOString(), concluida_por: S.pessoa.id
-    });
 
     /* só agora o caso de origem perde o número, para não ficar nenhum relato órfão */
     const { error: e2 } = await sb.from('casos')
@@ -1876,7 +1889,7 @@ const ACOES = {
       { relato: alvo, origem: k.numero_relato, motivo });
 
     S.rascunho = {};
-    avisa('bom', `Relato ${alvo} separado. Ele está na distribuição, esperando direcionamento.`);
+    avisa('bom', `Relato ${alvo} separado. Ele continua com o mesmo investigador, mas agora anda sozinho.`);
     desenharVista();
   },
 
